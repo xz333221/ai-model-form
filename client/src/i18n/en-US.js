@@ -29,7 +29,7 @@ export default {
   // Actions
   cancel: 'Cancel',
 
-  // Providers — 22 built-in
+  // Providers — 24 built-in
   provider: {
     openai: 'OpenAI',
     anthropic: 'Anthropic (Claude)',
@@ -43,6 +43,7 @@ export default {
     moonshot: 'Moonshot (Kimi)',
     zhipu: 'Zhipu (GLM)',
     qwen: 'Alibaba (Qwen)',
+    qianfan: 'Baidu Qianfan',
     cohere: 'Cohere',
     groq: 'Groq',
     together: 'Together AI',

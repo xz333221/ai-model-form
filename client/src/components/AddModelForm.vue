@@ -355,6 +355,8 @@ const providers = [
   { id: 'moonshot',   url: 'https://api.moonshot.cn/v1',                                icon: 'kimi-color' },
   { id: 'zhipu',      url: 'https://open.bigmodel.cn/api/paas/v4',                      icon: 'zhipu-color' },
   { id: 'qwen',       url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',         icon: 'qwen-color' },
+  // 百度千帆 Token Plan：专属数据面路径（OpenAI 兼容）。@lobehub 图标包有 baidu-color。
+  { id: 'qianfan',    url: 'https://qianfan.baidubce.com/v2/tokenplan/personal',        icon: 'baidu-color' },
   { id: 'cohere',     url: 'https://api.cohere.com/v2',                                  icon: 'cohere-color' },
   { id: 'groq',       url: 'https://api.groq.com/openai/v1',                            icon: 'groq' },
   { id: 'together',   url: 'https://api.together.xyz/v1',                               icon: 'together-color' },
