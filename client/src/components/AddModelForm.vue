@@ -364,6 +364,8 @@ const providers = [
   { id: 'opencode',   url: 'https://opencode.ai/zen/go/v1',                             icon: 'opencode' },
   { id: 'commandcode', url: 'https://api.commandcode.ai/provider/v1',                    icon: 'commandcode' },
   { id: 'agnes',      url: 'https://apihub.agnes-ai.com/v1',                            icon: 'agnes' },
+  // Agnes AI 国内版：同一套 OpenAI 兼容接口，数据面换成 .cn 域名（国际版走上面的 apihub）
+  { id: 'agnes-cn',   url: 'https://api.agnes-ai.cn/v1',                                icon: 'agnes' },
   // OpenDesign AMR：数据面在 amr-link 子域，站点主域名是 SPA（/v1 只会回 HTML）
   { id: 'opendesign', url: 'https://amr-link.open-design.ai/v1',                        icon: 'opendesign' },
   // 火山方舟订阅套餐：同一域名，套餐不同则数据面路径不同（/api/plan/v3 与 /api/coding/v3），

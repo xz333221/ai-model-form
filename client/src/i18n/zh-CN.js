@@ -29,7 +29,7 @@ export default {
   // Actions
   cancel: '取消',
 
-  // Providers — 24 built-in
+  // Providers — 25 built-in
   provider: {
     openai: 'OpenAI',
     anthropic: 'Anthropic (Claude)',
@@ -54,6 +54,7 @@ export default {
     'ark-coding-plan': '火山方舟 Coding Plan',
     ollama: 'Ollama (本地)',
     agnes: 'Agnes AI',
+    'agnes-cn': 'Agnes AI（国内版）',
     opendesign: 'OpenDesign (AMR)',
   },
 };

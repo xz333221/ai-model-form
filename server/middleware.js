@@ -37,6 +37,8 @@ const PROVIDERS = [
   { id: 'opencode',   label: 'OpenCode Go',           url: 'https://opencode.ai/zen/go/v1' },
   { id: 'commandcode', label: 'Command Code',          url: 'https://api.commandcode.ai/provider/v1' },
   { id: 'agnes',      label: 'Agnes AI',               url: 'https://apihub.agnes-ai.com/v1' },
+  // Agnes AI 国内版：同一套 OpenAI 兼容接口，数据面在 .cn 域名
+  { id: 'agnes-cn',   label: 'Agnes AI (国内版)',       url: 'https://api.agnes-ai.cn/v1' },
   { id: 'opendesign', label: 'OpenDesign (AMR)',       url: 'https://amr-link.open-design.ai/v1' },
   { id: 'ark-agent-plan',  label: '火山方舟 Agent Plan',  url: 'https://ark.cn-beijing.volces.com/api/plan/v3' },
   { id: 'ark-coding-plan', label: '火山方舟 Coding Plan', url: 'https://ark.cn-beijing.volces.com/api/coding/v3' },
@@ -368,6 +370,15 @@ const BUILTIN_MODELS = {
   'https://apihub.agnes-ai.com/v1': [
     'agnes-2.5-pro-alpha', 'agnes-2.0-flash', 'agnes-image-2.0', 'agnes-video-v2.0',
   ],
+  // Agnes AI 国内版 — 更新: 2026-12-07（真实 Key 拉 /models 得到，取 OpenAI 兼容的 11 个；
+  // agnes-sys1-1.0 走 systemone 协议，不在表单支持范围内）
+  'https://api.agnes-ai.cn/v1': [
+    'agnes-3.0-pro', 'agnes-3.0-flash',
+    'agnes-2.5-pro', 'agnes-2.5-flash',
+    'agnes-2.5-pro-alpha', 'agnes-2.5-pro-beta', 'agnes-2.5-pro-theta',
+    'agnes-image-2.1-flash', 'agnes-image-2.5-flash',
+    'agnes-video-2.5', 'agnes-video-2.5-flash',
+  ],
   // OpenDesign AMR — 更新: 2026-10-29（真实 Key 拉 /models 得到，13 个全部 enabled）
   [OPENDESIGN_URL]: OPENDESIGN_MODELS,
   'http://localhost:11434/v1': [
@@ -535,6 +546,13 @@ async function fetchLiveModels(ep, apiKey, timeoutMs) {
     const data = await res.json();
     return (data.data || data.models || [])
       .slice(0, 400)
+      // 有的聚合平台会给每个模型声明支持的协议族（如 Agnes 的 supported_endpoint_types）。
+      // 不是 openai 的（例如 systemone）在这个表单里用不了，别让它进下拉框。
+      .filter(m => {
+        if (!m || typeof m !== 'object') return true;
+        const types = Array.isArray(m.supported_endpoint_types) ? m.supported_endpoint_types : null;
+        return !types || types.includes('openai');
+      })
       .map(m => ({ id: typeof m === 'string' ? m : (m.id || ''), desc: m.description || '' }))
       .filter(m => m.id);
   } catch {

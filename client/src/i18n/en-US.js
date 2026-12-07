@@ -29,7 +29,7 @@ export default {
   // Actions
   cancel: 'Cancel',
 
-  // Providers — 24 built-in
+  // Providers — 25 built-in
   provider: {
     openai: 'OpenAI',
     anthropic: 'Anthropic (Claude)',
@@ -54,6 +54,7 @@ export default {
     'ark-coding-plan': 'Volcengine Ark Coding Plan',
     ollama: 'Ollama (local)',
     agnes: 'Agnes AI',
+    'agnes-cn': 'Agnes AI (China)',
     opendesign: 'OpenDesign (AMR)',
   },
 };
