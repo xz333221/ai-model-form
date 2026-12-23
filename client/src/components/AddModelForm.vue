@@ -204,7 +204,18 @@
           <SvgIcon v-else name="zap" :size="14" color="currentColor" />
           {{ testing ? t('testing') : t('test') }}
         </button>
-        <button type="button" class="btn btn-primary" :disabled="saving" @click="handleSave">
+        <button
+          v-if="!isEditMode"
+          type="button"
+          class="btn btn-outline"
+          :disabled="saving || savingAndUse"
+          @click="handleSave(true)"
+        >
+          <SvgIcon v-if="savingAndUse" name="loader" :size="14" color="currentColor" class="spin" />
+          <SvgIcon v-else name="star" :size="14" color="currentColor" />
+          {{ savingAndUse ? t('saving') : t('saveAndUse') }}
+        </button>
+        <button type="button" class="btn btn-primary" :disabled="saving || savingAndUse" @click="handleSave(false)">
           <SvgIcon v-if="saving" name="loader" :size="14" color="currentColor" class="spin" />
           <SvgIcon v-else name="check" :size="14" color="currentColor" />
           {{ saving ? t('saving') : t('save') }}
@@ -279,6 +290,7 @@ const form = ref({
 const errors = ref({ endpoint: '', modelName: '' });
 const showKey = ref(false);
 const saving = ref(false);
+const savingAndUse = ref(false);
 const testing = ref(false);
 const testResult = ref(null);
 
@@ -480,9 +492,10 @@ async function handleTest() {
   }
 }
 
-async function handleSave() {
+async function handleSave(makeDefault = false) {
   if (!validate()) return;
-  saving.value = true;
+  if (makeDefault) savingAndUse.value = true;
+  else saving.value = true;
   try {
     const payload = {
       endpoint: form.value.endpoint.trim(),
@@ -500,15 +513,25 @@ async function handleSave() {
       }
     );
     const data = await res.json();
-    if (res.ok) {
-      emit('save', { ...payload, id: data.id ?? editId });
-    } else {
+    if (!res.ok) {
       testResult.value = { ok: false, message: data.message || t('saveFailDefault') };
+      return;
     }
+    const savedId = data.id ?? editId;
+    if (makeDefault && savedId != null) {
+      const defRes = await fetch(`${props.apiBase}/models/${savedId}/default`, { method: 'POST' });
+      if (!defRes.ok) {
+        testResult.value = { ok: false, message: t('saveAndUseFail') };
+        emit('save', { ...payload, id: savedId });
+        return;
+      }
+    }
+    emit('save', { ...payload, id: savedId, ...(makeDefault ? { isDefault: true } : {}) });
   } catch (e) {
     testResult.value = { ok: false, message: `${t('networkError')}: ${e.message}` };
   } finally {
     saving.value = false;
+    savingAndUse.value = false;
   }
 }
 

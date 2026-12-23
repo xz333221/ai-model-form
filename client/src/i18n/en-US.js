@@ -20,6 +20,8 @@ export default {
   test: 'Test',
   saving: 'Saving…',
   save: 'Save Model',
+  saveAndUse: 'Save & Use',
+  saveAndUseFail: 'Model saved, but failed to set as default',
 
   // Result fallbacks
   okDefault: 'Connection succeeded',

@@ -20,6 +20,8 @@ export default {
   test: '测试',
   saving: '保存中…',
   save: '保存模型',
+  saveAndUse: '保存并使用',
+  saveAndUseFail: '模型已保存，但设为默认失败',
 
   // Result fallbacks
   okDefault: '连接成功',

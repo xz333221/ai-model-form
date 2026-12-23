@@ -9,6 +9,7 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 ## Features
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
+- "Save & Use" button when adding: saves the model and sets it as the default in one click
 - `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, and a changeable default model
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
@@ -101,7 +102,7 @@ app.use('/api', createAiModelMiddleware())
 
 | Event | Payload | Description |
 |-------|---------|-------------|
-| `save` | `{ endpoint, modelName, displayName, apiKey, id }` | Model saved successfully |
+| `save` | `{ endpoint, modelName, displayName, apiKey, id, isDefault? }` | Model saved successfully. `isDefault: true` when saved via "Save & Use" |
 | `cancel` | — | Cancel button clicked |
 | `test-success` | `{ ok, message, status }` | API test passed |
 | `test-fail` | `{ ok, message }` | API test failed |
