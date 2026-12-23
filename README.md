@@ -10,7 +10,8 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
 - "Save & Use" button when adding: saves the model and sets it as the default in one click
-- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, a changeable default model, one-click config duplication, JSON import/export, and auto-select of an available model (add/edit open in a modal)
+- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, remaining quota/balance, a changeable default model, one-click config duplication, JSON import/export, and auto-select of an available model (add/edit open in a modal)
+- Remaining quota/balance display after a successful connectivity test (DeepSeek, OpenRouter, Moonshot, Zhipu GLM, MiniMax Coding, Kimi Coding, OpenCode Go, Volcengine Ark Agent/Coding Plan via optional AK/SK)
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
 - Test API connection before saving
@@ -94,7 +95,7 @@ app.use('/api', createAiModelMiddleware())
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `api-base` | `string` | `/api/ai-model` | Base path for backend API |
-| `initial` | `object` | `null` | Pre-fill values for editing. When `initial.id` is present, saving updates that model (`PUT`) and a blank API Key keeps the stored key |
+| `initial` | `object` | `null` | Pre-fill values for editing. When `initial.id` is present, saving updates that model (`PUT`) and a blank API Key / AK / SK keeps the stored value. For Volcengine Ark plan endpoints, optional `accessKeyId` / `secretAccessKey` fields are shown for quota queries |
 | `theme` | `'dark' \| 'light'` | `'dark'` | Theme |
 | `locale` | `'zh-CN' \| 'en-US'` | `'zh-CN'` | UI language |
 
@@ -133,6 +134,23 @@ app.use('/api', createAiModelMiddleware())
 
 The header has an "Auto-select available model" switch (persisted in `localStorage` per `apiBase`). When enabled, it periodically tests the default model and, if it is unreachable while another saved model is reachable, automatically moves the default to that available model.
 
+### Quota / balance display
+
+After a saved model passes its connectivity test, `<SavedModelList>` also calls `GET /ai-model/models/:id/quota` and shows a quota line on the card when the provider is supported:
+
+| Provider | Endpoint used | Display |
+|----------|---------------|---------|
+| DeepSeek | `GET https://api.deepseek.com/user/balance` | remaining balance |
+| OpenRouter | `GET https://openrouter.ai/api/v1/credits` | remaining credits (purchased − used) |
+| Moonshot / Kimi | `GET https://api.moonshot.cn/v1/users/me/balance` | remaining balance |
+| Zhipu GLM | `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit` | 5h / weekly remaining % |
+| MiniMax Coding | `GET https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains` | 5h / weekly remaining % |
+| Kimi Coding | `GET https://api.kimi.com/coding/v1/usages` | 5h / weekly remaining % |
+| OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage` | 5h / weekly / monthly remaining % |
+| Volcengine Ark Agent / Coding Plan | `open.volcengineapi.com` OpenAPI (`GetAFPUsage` / `GetCodingPlanUsage`, signed with AK/SK) | 5h / weekly / monthly remaining % |
+
+Volcengine Ark plan usage requires an account-level **AccessKey ID / Secret Access Key** pair (the inference API key cannot query usage). Fill them in the optional fields shown when the endpoint is an Ark plan; without them the card shows a "AK/SK required" hint. Other providers (OpenAI, Anthropic, Gemini, Ollama, …) expose no public remaining-balance API and show no quota line.
+
 The component also exposes `refresh()` and `testAll()` via template ref.
 
 ### Backend Middleware Routes
@@ -147,6 +165,7 @@ The component also exposes `refresh()` and `testAll()` via template ref.
 | `POST` | `/ai-model/models/:id/default` | Set a saved model as the default |
 | `POST` | `/ai-model/models/:id/copy` | Duplicate a saved model config (copies the stored key, new entry is not default) |
 | `POST` | `/ai-model/models/:id/test` | Test connectivity of a saved model using its stored key |
+| `GET` | `/ai-model/models/:id/quota` | Query remaining balance / quota using the stored credentials (`{ ok, supported, kind, balance?, windows?, plan? }`; unsupported providers return `supported: false`) |
 | `GET` | `/ai-model/models/saved` | List saved model configs (API keys are masked, never returned in plain text) |
 | `GET` | `/ai-model/models/export` | Export all configs as JSON — **includes plaintext API keys** (for backup / migration) |
 | `POST` | `/ai-model/models/import` | Import configs (`{ models: [...] }` or an array), deduplicated by endpoint + model + apiKey; an item marked `isDefault` becomes the default |

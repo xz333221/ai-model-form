@@ -154,6 +154,16 @@
           </div>
 
           <div
+            v-if="quotaText(m.id)"
+            class="model-quota"
+            :class="`is-${quotaOf(m.id).state}`"
+            :title="quotaTitle(m.id)"
+          >
+            <SvgIcon name="wallet" :size="11" color="currentColor" />
+            <span>{{ quotaText(m.id) }}</span>
+          </div>
+
+          <div
             v-if="statusOf(m.id).state === 'fail' && statusOf(m.id).message"
             class="status-msg"
             :title="statusOf(m.id).message"
@@ -325,6 +335,7 @@ const testingAll = ref(false);
 const errorMsg = ref('');
 const errorHint = ref('');
 const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fail', message }
+const quotaMap = ref({}); // id -> { state: 'loading' | 'ok' | 'missing' | 'error', data?, message? }
 const logoIdx = ref({}); // id -> index into the CDN mirror list
 const busyId = ref(null);
 const copyingId = ref(null);
@@ -355,6 +366,7 @@ const editingInitial = computed(() => {
     modelName: m.modelName,
     displayName: m.displayName,
     apiKey: '',
+    hasAkSk: !!m.hasAkSk,
   };
 });
 
@@ -390,6 +402,74 @@ function statusTitle(id) {
   return s.message || statusLabel(id);
 }
 
+// ===== Quota display helpers =====
+function quotaOf(id) {
+  return quotaMap.value[id] || { state: 'none' };
+}
+function setQuota(id, quota) {
+  quotaMap.value = { ...quotaMap.value, [id]: quota };
+}
+function clearQuota(id) {
+  if (!quotaMap.value[id]) return;
+  const next = { ...quotaMap.value };
+  delete next[id];
+  quotaMap.value = next;
+}
+function formatMoney(amount, currency) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  const num = Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(2);
+  if (currency === 'CNY') return `¥${num}`;
+  if (currency === 'USD') return `$${num}`;
+  return `${num} ${currency || ''}`.trim();
+}
+function quotaWindowLabel(key) {
+  if (key === 'five_hour') return '5h';
+  if (key === 'weekly') return t('saved.quotaWeek');
+  if (key === 'monthly') return t('saved.quotaMonth');
+  return key;
+}
+function quotaText(id) {
+  const q = quotaOf(id);
+  if (q.state === 'ok') {
+    const d = q.data || {};
+    if (d.kind === 'balance' && d.balance) {
+      return `${t('saved.quotaRemaining')} ${formatMoney(d.balance.amount, d.balance.currency)}`;
+    }
+    if (d.kind === 'usage' && Array.isArray(d.windows) && d.windows.length) {
+      const parts = d.windows.map(w => `${quotaWindowLabel(w.key)} ${Math.round(w.remainingPercent)}%`);
+      return `${t('saved.quotaRemaining')} ${parts.join(' · ')}`;
+    }
+    return '';
+  }
+  if (q.state === 'missing') return t('saved.quotaMissingAkSk');
+  if (q.state === 'error') return t('saved.quotaFailed');
+  return '';
+}
+function quotaTitle(id) {
+  const q = quotaOf(id);
+  if (q.state === 'missing' || q.state === 'error') return q.message || quotaText(id);
+  if (q.state !== 'ok') return '';
+  const d = q.data || {};
+  const parts = [];
+  if (d.plan) parts.push(d.plan);
+  if (d.kind === 'balance' && d.balance) {
+    parts.push(`${t('saved.quotaRemaining')}: ${formatMoney(d.balance.amount, d.balance.currency)}`);
+    if (d.balance.total != null)
+      parts.push(`${t('saved.quotaTotal')}: ${formatMoney(d.balance.total, d.balance.currency)}`);
+    if (d.balance.used != null)
+      parts.push(`${t('saved.quotaUsed')}: ${formatMoney(d.balance.used, d.balance.currency)}`);
+  }
+  if (d.kind === 'usage' && Array.isArray(d.windows)) {
+    for (const w of d.windows) {
+      let line = `${quotaWindowLabel(w.key)} ${t('saved.quotaRemaining')} ${Math.round(w.remainingPercent)}%`;
+      if (w.resetsAt) line += ` (${t('saved.quotaResets')} ${new Date(w.resetsAt).toLocaleString()})`;
+      parts.push(line);
+    }
+  }
+  return parts.join(' · ') || quotaText(id);
+}
+
 // ===== Data loading =====
 async function refresh({ autoTest = true } = {}) {
   loading.value = true;
@@ -415,6 +495,12 @@ async function refresh({ autoTest = true } = {}) {
     }
     logoIdx.value = nextLogoIdx;
 
+    const nextQuota = {};
+    for (const [k, v] of Object.entries(quotaMap.value)) {
+      if (ids.has(Number(k))) nextQuota[k] = v;
+    }
+    quotaMap.value = nextQuota;
+
     if (autoTest && props.autoTest && models.value.length) await testAll();
     if (autoSelect.value) await maybeAutoSwitch();
   } catch (e) {
@@ -426,6 +512,24 @@ async function refresh({ autoTest = true } = {}) {
 }
 
 // ===== Connectivity =====
+async function fetchQuota(id) {
+  setQuota(id, { state: 'loading' });
+  try {
+    const res = await fetch(`${props.apiBase}/models/${id}/quota`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404) { clearQuota(id); return; }
+    if (!res.ok || data.ok === false) {
+      if (data.code === 'missing_aksk') setQuota(id, { state: 'missing', message: data.message || '' });
+      else setQuota(id, { state: 'error', message: data.message || `HTTP ${res.status}` });
+      return;
+    }
+    if (!data.supported) { clearQuota(id); return; }
+    setQuota(id, { state: 'ok', data });
+  } catch (e) {
+    setQuota(id, { state: 'error', message: e.message });
+  }
+}
+
 async function testModel(id) {
   if (statusOf(id).state === 'testing') return;
   setStatus(id, { state: 'testing', message: '' });
@@ -434,13 +538,17 @@ async function testModel(id) {
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
       setStatus(id, { state: 'ok', message: data.message || t('okDefault') });
+      // 连通后再查余额/额度（不阻塞连通状态更新）
+      fetchQuota(id);
       emit('test-success', { id, ...data });
     } else {
       setStatus(id, { state: 'fail', message: data.message || t('failDefault') });
+      clearQuota(id);
       emit('test-fail', { id, ...data });
     }
   } catch (e) {
     setStatus(id, { state: 'fail', message: `${t('networkError')}: ${e.message}` });
+    clearQuota(id);
     emit('test-fail', { id, message: e.message });
   }
   await maybeAutoSwitch();
@@ -497,12 +605,16 @@ async function copyModel(m) {
     const data = await res.json();
     const newId = data.id ?? data.model?.id;
     const prevStatus = statusMap.value[m.id];
+    const prevQuota = quotaMap.value[m.id];
     await refresh({ autoTest: false });
     if (newId != null && prevStatus && prevStatus.state !== 'testing') {
-      // 克隆配置与原配置完全一致，直接沿用其连通状态，避免重复请求
+      // 克隆配置与原配置完全一致，直接沿用其连通状态与额度，避免重复请求
       setStatus(newId, prevStatus);
     } else if (props.autoTest && newId != null) {
       testModel(newId);
+    }
+    if (newId != null && prevQuota && prevQuota.state !== 'loading') {
+      setQuota(newId, prevQuota);
     }
     emit('copy', { fromId: m.id, id: newId, model: data.model || { id: newId } });
   } catch (e) {
@@ -754,6 +866,7 @@ watch(editingId, (val) => syncBodyScroll(val !== undefined));
 watch(() => props.apiBase, () => {
   models.value = [];
   statusMap.value = {};
+  quotaMap.value = {};
   logoIdx.value = {};
   editingId.value = undefined;
   loadAutoSelect();
@@ -1251,6 +1364,22 @@ defineExpose({ refresh, testAll });
   font-size: 11px;
   color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.model-quota {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  word-break: break-word;
+}
+
+.model-quota.is-missing,
+.model-quota.is-error {
+  color: var(--text-muted);
 }
 
 .status-msg {

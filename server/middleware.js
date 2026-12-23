@@ -8,7 +8,7 @@
  *   4. Built-in    — curated list bundled in the package, always available
  */
 import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash, createHmac } from 'node:crypto';
 
 // ============================================================
 // Provider presets
@@ -574,10 +574,10 @@ function maskApiKey(apiKey) {
   return `${apiKey.slice(0, 6)}****${apiKey.slice(-4)}`;
 }
 
-/** Public view of a saved model — never exposes the raw API key. */
+/** Public view of a saved model — never exposes the raw API key / AK / SK. */
 function publicModel(record) {
-  const { apiKey, ...rest } = record;
-  return rest;
+  const { apiKey, accessKeyId, secretAccessKey, ...rest } = record;
+  return { ...rest, hasAkSk: Boolean(accessKeyId && secretAccessKey) };
 }
 
 // ============================================================
@@ -669,6 +669,445 @@ async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
     if (err.name === 'AbortError')
       return { ok: false, message: `连接超时 (>${timeoutMs / 1000}s)` };
     return { ok: false, message: `连接失败: ${err.message}` };
+  }
+}
+
+// ============================================================
+// Quota / balance probe
+// ============================================================
+
+const QUOTA_TIMEOUT_MS = 15000;
+
+function toNumber(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function quotaHttpError(status) {
+  if (status === 401 || status === 403)
+    return { ok: false, supported: true, message: `鉴权失败 (HTTP ${status})` };
+  return { ok: false, supported: true, message: `额度接口返回错误 (HTTP ${status})` };
+}
+
+async function quotaHttpGet(url, headers, timeoutMs = QUOTA_TIMEOUT_MS) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: ac.signal });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    return { status: res.status, ok: res.ok, json, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 秒/毫秒时间戳或 ISO 字符串 → ISO 字符串 */
+function toIsoTime(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number' || /^\d+$/.test(String(value))) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const ms = n < 1e12 ? n * 1000 : n;
+    return new Date(ms).toISOString();
+  }
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function normalizeWindow(key, usedPercent, resetsAt) {
+  if (usedPercent == null || !Number.isFinite(usedPercent)) return null;
+  const clamped = Math.max(0, Math.min(100, usedPercent));
+  return {
+    key,
+    usedPercent: Math.round(clamped * 10) / 10,
+    remainingPercent: Math.round((100 - clamped) * 10) / 10,
+    ...(resetsAt ? { resetsAt } : {}),
+  };
+}
+
+// ---- DeepSeek: GET https://api.deepseek.com/user/balance ----
+async function queryDeepSeekQuota(record, timeoutMs) {
+  const res = await quotaHttpGet('https://api.deepseek.com/user/balance', {
+    Authorization: `Bearer ${record.apiKey}`,
+    Accept: 'application/json',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  const infos = Array.isArray(res.json?.balance_infos) ? res.json.balance_infos : [];
+  const info = infos.find(i => i && i.currency === 'CNY') || infos[0];
+  if (!info) return { ok: false, supported: true, message: '未返回余额信息' };
+  const amount = toNumber(info.total_balance);
+  if (amount == null) return { ok: false, supported: true, message: '未返回余额信息' };
+  return {
+    ok: true,
+    supported: true,
+    kind: 'balance',
+    balance: { amount, currency: info.currency || 'CNY' },
+  };
+}
+
+// ---- OpenRouter: GET https://openrouter.ai/api/v1/credits ----
+async function queryOpenRouterQuota(record, timeoutMs) {
+  const res = await quotaHttpGet('https://openrouter.ai/api/v1/credits', {
+    Authorization: `Bearer ${record.apiKey}`,
+    Accept: 'application/json',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  const data = res.json?.data || res.json || {};
+  const total = toNumber(data.total_credits);
+  const used = toNumber(data.total_usage);
+  if (total == null) return { ok: false, supported: true, message: '未返回额度信息' };
+  const usedAmount = used ?? 0;
+  return {
+    ok: true,
+    supported: true,
+    kind: 'balance',
+    balance: { amount: total - usedAmount, currency: 'USD', total, used: usedAmount },
+  };
+}
+
+// ---- Moonshot: GET https://api.moonshot.cn/v1/users/me/balance ----
+async function queryMoonshotQuota(record, timeoutMs) {
+  const host = new URL(record.endpoint).hostname.toLowerCase();
+  const res = await quotaHttpGet(`https://${host}/v1/users/me/balance`, {
+    Authorization: `Bearer ${record.apiKey}`,
+    Accept: 'application/json',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  const data = res.json?.data || {};
+  const amount = toNumber(data.available_balance);
+  if (amount == null) return { ok: false, supported: true, message: '未返回余额信息' };
+  return {
+    ok: true,
+    supported: true,
+    kind: 'balance',
+    balance: { amount, currency: 'CNY' },
+  };
+}
+
+// ---- 智谱 GLM: GET https://open.bigmodel.cn/api/monitor/usage/quota/limit ----
+async function queryZhipuQuota(record, timeoutMs) {
+  const host = new URL(record.endpoint).hostname.toLowerCase();
+  const base = host.includes('bigmodel.cn') ? 'https://open.bigmodel.cn' : 'https://api.z.ai';
+  const res = await quotaHttpGet(`${base}/api/monitor/usage/quota/limit`, {
+    // 智谱该接口直接传 API Key，不加 Bearer 前缀
+    Authorization: record.apiKey,
+    'Content-Type': 'application/json',
+    'Accept-Language': 'zh-CN,zh',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  if (res.json?.success === false)
+    return { ok: false, supported: true, message: res.json?.msg || '额度接口返回错误' };
+  const data = res.json?.data || {};
+  const limits = Array.isArray(data.limits) ? data.limits : [];
+  let five = null;
+  let weekly = null;
+  const unclassified = [];
+  for (const item of limits) {
+    const type = String(item?.type || '').toUpperCase();
+    if (type !== 'TOKENS_LIMIT' && type !== 'CREDIT_LIMIT') continue;
+    const used = toNumber(item.percentage);
+    if (used == null) continue;
+    const entry = { used, resetsAt: toIsoTime(item.nextResetTime) };
+    if (item.unit === 3 && !five) five = entry;
+    else if (item.unit === 6 && !weekly) weekly = entry;
+    else unclassified.push(entry);
+  }
+  for (const entry of unclassified) {
+    if (!five) five = entry;
+    else if (!weekly) weekly = entry;
+  }
+  const windows = [];
+  if (five) { const w = normalizeWindow('five_hour', five.used, five.resetsAt); if (w) windows.push(w); }
+  if (weekly) { const w = normalizeWindow('weekly', weekly.used, weekly.resetsAt); if (w) windows.push(w); }
+  if (!windows.length) return { ok: false, supported: true, message: '未返回额度信息' };
+  return { ok: true, supported: true, kind: 'usage', windows };
+}
+
+// ---- MiniMax Coding Plan ----
+async function queryMiniMaxQuota(record, timeoutMs, isCn) {
+  const base = isCn ? 'https://api.minimaxi.com' : 'https://api.minimax.io';
+  const res = await quotaHttpGet(`${base}/v1/api/openplatform/coding_plan/remains`, {
+    Authorization: `Bearer ${record.apiKey}`,
+    'Content-Type': 'application/json',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  const statusCode = res.json?.base_resp?.status_code;
+  // 非编程套餐的 Key 也会走到这里：按不支持处理，避免每张卡都挂一条失败提示
+  if (statusCode != null && statusCode !== 0) return { ok: true, supported: false };
+  const items = Array.isArray(res.json?.model_remains) ? res.json.model_remains : [];
+  const item = items.find(i => i?.model_name === 'general');
+  if (!item) return { ok: true, supported: false };
+  const windows = [];
+  const remain5 = toNumber(item.current_interval_remaining_percent);
+  if (remain5 != null) {
+    const w = normalizeWindow('five_hour', 100 - remain5, toIsoTime(item.end_time));
+    if (w) windows.push(w);
+  }
+  if (item.current_weekly_status === 1) {
+    const remainW = toNumber(item.current_weekly_remaining_percent);
+    if (remainW != null) {
+      const w = normalizeWindow('weekly', 100 - remainW, toIsoTime(item.weekly_end_time));
+      if (w) windows.push(w);
+    }
+  }
+  if (!windows.length) return { ok: true, supported: false };
+  return { ok: true, supported: true, kind: 'usage', windows };
+}
+
+// ---- Kimi Coding: GET https://api.kimi.com/coding/v1/usages ----
+async function queryKimiCodingQuota(record, timeoutMs) {
+  const res = await quotaHttpGet('https://api.kimi.com/coding/v1/usages', {
+    Authorization: `Bearer ${record.apiKey}`,
+    Accept: 'application/json',
+  }, timeoutMs);
+  if (!res.ok) return quotaHttpError(res.status);
+  const windows = [];
+  const limits = Array.isArray(res.json?.limits) ? res.json.limits : [];
+  for (const item of limits) {
+    const d = item?.detail;
+    if (!d) continue;
+    const limit = toNumber(d.limit);
+    const remaining = toNumber(d.remaining);
+    if (limit == null || limit <= 0 || remaining == null) continue;
+    const used = Math.max(0, limit - remaining);
+    const w = normalizeWindow('five_hour', (used / limit) * 100, toIsoTime(d.resetTime));
+    if (w) windows.push(w);
+    break;
+  }
+  const usage = res.json?.usage;
+  if (usage) {
+    const limit = toNumber(usage.limit);
+    const remaining = toNumber(usage.remaining);
+    if (limit != null && limit > 0 && remaining != null) {
+      const used = Math.max(0, limit - remaining);
+      const w = normalizeWindow('weekly', (used / limit) * 100, toIsoTime(usage.resetTime));
+      if (w) windows.push(w);
+    }
+  }
+  if (!windows.length) return { ok: true, supported: false };
+  return { ok: true, supported: true, kind: 'usage', windows };
+}
+
+// ---- OpenCode Go: GET https://opencode.ai/zen/go/v1/usage ----
+async function queryOpenCodeGoQuota(record, timeoutMs) {
+  const res = await quotaHttpGet('https://opencode.ai/zen/go/v1/usage', {
+    Authorization: `Bearer ${record.apiKey}`,
+    Accept: 'application/json',
+  }, timeoutMs);
+  if (res.status === 403)
+    return { ok: false, supported: true, message: '当前 API Key 没有 OpenCode Go 订阅 (HTTP 403)' };
+  if (!res.ok) return quotaHttpError(res.status);
+  const usage = res.json?.usage || {};
+  const windows = [];
+  for (const [field, key] of [['rolling', 'five_hour'], ['weekly', 'weekly'], ['monthly', 'monthly']]) {
+    const win = usage[field];
+    if (!win) continue;
+    const pct = toNumber(win.percent);
+    if (pct == null) continue;
+    const w = normalizeWindow(key, pct, pct > 0 ? toIsoTime(win.resetsAt) : null);
+    if (w) windows.push(w);
+  }
+  if (!windows.length) return { ok: false, supported: true, message: '未返回额度信息' };
+  return { ok: true, supported: true, kind: 'usage', windows };
+}
+
+// ---- 火山方舟 Agent Plan / Coding Plan（AK/SK 签名 OpenAPI）----
+const VOLC_HOST = 'open.volcengineapi.com';
+const VOLC_SERVICE = 'ark';
+const VOLC_API_VERSION = '2024-01-01';
+const VOLC_CONTENT_TYPE = 'application/json; charset=utf-8';
+const VOLC_SIGNED_HEADERS = 'host;x-date;x-content-sha256;content-type';
+
+function sha256Hex(data) {
+  return createHash('sha256').update(data).digest('hex');
+}
+function hmacSha256(key, data) {
+  return createHmac('sha256', key).update(data).digest();
+}
+function volcUriEncode(input) {
+  return encodeURIComponent(input).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+function volcCanonicalQuery(action, region) {
+  return [
+    ['Action', action],
+    ['Region', region],
+    ['Version', VOLC_API_VERSION],
+  ]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => `${volcUriEncode(k)}=${volcUriEncode(v)}`)
+    .join('&');
+}
+function volcSign(accessKeyId, secretAccessKey, region, canonicalQuery, body) {
+  const now = new Date();
+  const xDate = `${now.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  const shortDate = xDate.slice(0, 8);
+  const xContentSha256 = sha256Hex(body);
+  // 火山签名 V4：canonical headers 固定顺序（不按字母序），algorithm 为 HMAC-SHA256，scope 结尾 request
+  const canonicalHeaders = `host:${VOLC_HOST}\nx-date:${xDate}\nx-content-sha256:${xContentSha256}\ncontent-type:${VOLC_CONTENT_TYPE}\n`;
+  const canonicalRequest = `POST\n/\n${canonicalQuery}\n${canonicalHeaders}\n${VOLC_SIGNED_HEADERS}\n${xContentSha256}`;
+  const credentialScope = `${shortDate}/${region}/${VOLC_SERVICE}/request`;
+  const stringToSign = `HMAC-SHA256\n${xDate}\n${credentialScope}\n${sha256Hex(canonicalRequest)}`;
+  const kDate = hmacSha256(secretAccessKey, shortDate);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, VOLC_SERVICE);
+  const kSigning = hmacSha256(kService, 'request');
+  const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+  const authorization = `HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${VOLC_SIGNED_HEADERS}, Signature=${signature}`;
+  return { authorization, xDate, xContentSha256 };
+}
+function volcIsAuthError(code, message) {
+  return /auth|signature|accessdenied|denied|unauthorized|forbidden|credential|token/i.test(`${code} ${message}`);
+}
+async function volcOpenApiCall(region, accessKeyId, secretAccessKey, action, timeoutMs) {
+  const canonicalQuery = volcCanonicalQuery(action, region);
+  const url = `https://${VOLC_HOST}/?${canonicalQuery}`;
+  const body = '';
+  const { authorization, xDate, xContentSha256 } = volcSign(
+    accessKeyId, secretAccessKey, region, canonicalQuery, body
+  );
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'X-Date': xDate,
+        'X-Content-Sha256': xContentSha256,
+        'Content-Type': VOLC_CONTENT_TYPE,
+        'Authorization': authorization,
+      },
+      body,
+      signal: ac.signal,
+    });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    const metaErr = json?.ResponseMetadata?.Error || json?.Error;
+    if (metaErr) {
+      return { error: { code: metaErr.Code || '', message: metaErr.Message || '' }, status: res.status };
+    }
+    if (!res.ok) return { error: { code: '', message: `HTTP ${res.status}` }, status: res.status };
+    return { json };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function queryVolcengineQuota(record, timeoutMs) {
+  if (!record.accessKeyId || !record.secretAccessKey) {
+    return {
+      ok: false,
+      supported: true,
+      code: 'missing_aksk',
+      message: '需在模型配置里填写火山引擎 AccessKey / SecretKey 才能查询套餐额度',
+    };
+  }
+  let region = 'cn-beijing';
+  try {
+    const host = new URL(record.endpoint).hostname.toLowerCase();
+    region = host.split('.').find(p => p.startsWith('cn-') || p.startsWith('ap-')) || region;
+  } catch { /* keep default */ }
+
+  // 1) Agent Plan：GetAFPUsage
+  const afp = await volcOpenApiCall(region, record.accessKeyId, record.secretAccessKey, 'GetAFPUsage', timeoutMs);
+  if (afp.error) {
+    if (volcIsAuthError(afp.error.code, afp.error.message)) {
+      return {
+        ok: false,
+        supported: true,
+        message: `火山引擎 AK/SK 鉴权失败：${afp.error.message || afp.error.code}`,
+      };
+    }
+  } else if (afp.json) {
+    const result = afp.json.Result || afp.json;
+    const windows = [];
+    for (const [field, key] of [['AFPFiveHour', 'five_hour'], ['AFPWeekly', 'weekly'], ['AFPMonthly', 'monthly']]) {
+      const win = result[field];
+      if (!win) continue;
+      const quota = toNumber(win.Quota);
+      if (quota == null || quota <= 0) continue;
+      const used = toNumber(win.Used) ?? 0;
+      const w = normalizeWindow(key, (used / quota) * 100, toIsoTime(win.ResetTime));
+      if (w) windows.push(w);
+    }
+    if (windows.length) {
+      return { ok: true, supported: true, kind: 'usage', plan: 'Agent Plan', windows };
+    }
+  }
+
+  // 2) Coding Plan：GetCodingPlanUsage
+  const coding = await volcOpenApiCall(region, record.accessKeyId, record.secretAccessKey, 'GetCodingPlanUsage', timeoutMs);
+  if (coding.error) {
+    if (volcIsAuthError(coding.error.code, coding.error.message)) {
+      return {
+        ok: false,
+        supported: true,
+        message: `火山引擎 AK/SK 鉴权失败：${coding.error.message || coding.error.code}`,
+      };
+    }
+    return {
+      ok: false,
+      supported: true,
+      message: `额度接口返回错误：${coding.error.message || coding.error.code}`,
+    };
+  }
+  if (coding.json) {
+    const result = coding.json.Result || coding.json;
+    const arr = result.QuotaUsage || result.Usages || result.Details;
+    const windows = [];
+    if (Array.isArray(arr)) {
+      for (const item of arr) {
+        const label = String(item?.Level || item?.Type || item?.Period || item?.Label || item?.Window || '').toLowerCase();
+        let key = null;
+        if (['session', '5h', 'fivehour', 'five_hour', 'rolling_5h'].includes(label)) key = 'five_hour';
+        else if (['weekly', 'week', '7d'].includes(label)) key = 'weekly';
+        else if (['monthly', 'month'].includes(label)) key = 'monthly';
+        if (!key) continue;
+        const used = toNumber(item.Percent ?? item.UsedPercent ?? item.UsagePercent);
+        if (used == null) continue;
+        const w = normalizeWindow(key, used, toIsoTime(item.ResetTime ?? item.ResetTimestamp));
+        if (w) windows.push(w);
+      }
+    }
+    if (windows.length) {
+      return { ok: true, supported: true, kind: 'usage', plan: 'Coding Plan', windows };
+    }
+  }
+  return { ok: false, supported: true, message: '未查询到有效的套餐用量' };
+}
+
+/** 按 endpoint 识别供应商并查询余额/额度；不支持的供应商返回 { ok: true, supported: false } */
+export async function queryModelQuota(record, timeoutMs = QUOTA_TIMEOUT_MS) {
+  let host = '';
+  let pathname = '';
+  try {
+    const u = new URL(record.endpoint);
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname.toLowerCase();
+  } catch {
+    return { ok: true, supported: false };
+  }
+  try {
+    if (host === 'api.deepseek.com') return await queryDeepSeekQuota(record, timeoutMs);
+    if (host === 'openrouter.ai') return await queryOpenRouterQuota(record, timeoutMs);
+    if (host === 'api.moonshot.cn' || host === 'api.moonshot.ai') return await queryMoonshotQuota(record, timeoutMs);
+    if (host === 'open.bigmodel.cn' || host === 'api.z.ai') return await queryZhipuQuota(record, timeoutMs);
+    if (host === 'api.minimaxi.com') return await queryMiniMaxQuota(record, timeoutMs, true);
+    if (host === 'api.minimax.io') return await queryMiniMaxQuota(record, timeoutMs, false);
+    if (host === 'api.kimi.com' && pathname.includes('/coding')) return await queryKimiCodingQuota(record, timeoutMs);
+    if (host === 'opencode.ai' && pathname.includes('/zen/go')) return await queryOpenCodeGoQuota(record, timeoutMs);
+    if (host.endsWith('.volces.com') && (pathname.includes('/api/plan') || pathname.includes('/api/coding'))) {
+      return await queryVolcengineQuota(record, timeoutMs);
+    }
+    return { ok: true, supported: false };
+  } catch (err) {
+    if (err?.name === 'AbortError') return { ok: false, supported: true, message: '额度查询超时' };
+    return { ok: false, supported: true, message: `额度查询失败: ${err.message}` };
   }
 }
 
@@ -781,7 +1220,7 @@ export function createAiModelMiddleware(options = {}) {
   });
 
   router.post('/ai-model/models', (req, res) => {
-    const { endpoint, modelName, displayName, apiKey } = req.body || {};
+    const { endpoint, modelName, displayName, apiKey, accessKeyId, secretAccessKey } = req.body || {};
     if (!endpoint || !modelName)
       return res.status(400).json({ message: '缺少必填参数: endpoint 或 modelName' });
     try {
@@ -799,6 +1238,9 @@ export function createAiModelMiddleware(options = {}) {
       displayName: (displayName || modelName).trim(),
       apiKey: apiKey || '',
       apiKeyMasked: maskApiKey(apiKey || ''),
+      // 火山方舟套餐用量查询用的账号 AK/SK（可选）
+      accessKeyId: typeof accessKeyId === 'string' ? accessKeyId.trim() : '',
+      secretAccessKey: typeof secretAccessKey === 'string' ? secretAccessKey.trim() : '',
       // 第一个保存的模型自动成为默认模型
       isDefault: savedModels.size === 0,
       createdAt: now,
@@ -813,7 +1255,7 @@ export function createAiModelMiddleware(options = {}) {
     const record = savedModels.get(id);
     if (!record) return res.status(404).json({ message: '模型不存在' });
 
-    const { endpoint, modelName, displayName, apiKey } = req.body || {};
+    const { endpoint, modelName, displayName, apiKey, accessKeyId, secretAccessKey } = req.body || {};
     if (endpoint !== undefined) {
       if (!endpoint || typeof endpoint !== 'string')
         return res.status(400).json({ message: '缺少必填参数: endpoint' });
@@ -837,6 +1279,11 @@ export function createAiModelMiddleware(options = {}) {
       record.apiKey = apiKey;
       record.apiKeyMasked = maskApiKey(apiKey);
     }
+    // 火山引擎 AK/SK 同样留空保持原值
+    if (typeof accessKeyId === 'string' && accessKeyId.trim())
+      record.accessKeyId = accessKeyId.trim();
+    if (typeof secretAccessKey === 'string' && secretAccessKey.trim())
+      record.secretAccessKey = secretAccessKey.trim();
     record.updatedAt = new Date().toISOString();
     res.json({ id, message: '更新成功', model: publicModel(record) });
   });
@@ -862,6 +1309,8 @@ export function createAiModelMiddleware(options = {}) {
       displayName: bodyName || `${source.displayName} 副本`,
       apiKey: source.apiKey,
       apiKeyMasked: source.apiKeyMasked,
+      accessKeyId: source.accessKeyId || '',
+      secretAccessKey: source.secretAccessKey || '',
       // 克隆出来的配置不抢占默认模型
       isDefault: false,
       createdAt: now,
@@ -884,6 +1333,14 @@ export function createAiModelMiddleware(options = {}) {
     res.json({ id, ...result });
   });
 
+  router.get('/ai-model/models/:id/quota', async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const record = savedModels.get(id);
+    if (!record) return res.status(404).json({ ok: false, message: '模型不存在' });
+    const result = await queryModelQuota(record, QUOTA_TIMEOUT_MS);
+    res.json(result);
+  });
+
   router.get('/ai-model/models/saved', (_req, res) => {
     res.json({ models: Array.from(savedModels.values()).map(publicModel) });
   });
@@ -895,6 +1352,9 @@ export function createAiModelMiddleware(options = {}) {
       modelName: record.modelName,
       displayName: record.displayName,
       apiKey: record.apiKey || '',
+      ...(record.accessKeyId
+        ? { accessKeyId: record.accessKeyId, secretAccessKey: record.secretAccessKey || '' }
+        : {}),
       isDefault: !!record.isDefault,
     }));
     res.json({
@@ -945,6 +1405,8 @@ export function createAiModelMiddleware(options = {}) {
         displayName: (typeof item.displayName === 'string' && item.displayName.trim()) || modelName,
         apiKey,
         apiKeyMasked: maskApiKey(apiKey),
+        accessKeyId: typeof item.accessKeyId === 'string' ? item.accessKeyId.trim() : '',
+        secretAccessKey: typeof item.secretAccessKey === 'string' ? item.secretAccessKey.trim() : '',
         // 空库时第一条自动成为默认，随后若导入文件里标记了默认则覆盖
         isDefault: savedModels.size === 0,
         createdAt: now,

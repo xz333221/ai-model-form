@@ -205,6 +205,38 @@
       </div>
     </div>
 
+    <!-- 火山方舟套餐用量查询 AK/SK（可选） -->
+    <div v-if="showArkUsageFields" class="ark-usage">
+      <p class="ark-usage-hint">{{ t('arkUsageHint') }}</p>
+      <div class="field">
+        <label class="field-label">{{ t('accessKeyId') }}</label>
+        <div class="input-wrap">
+          <SvgIcon name="key" :size="15" color="var(--text-dim)" class="field-icon" />
+          <input
+            v-model="form.accessKeyId"
+            class="text-input"
+            :placeholder="akskPlaceholder"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label">{{ t('secretAccessKey') }}</label>
+        <div class="input-wrap">
+          <SvgIcon name="key" :size="15" color="var(--text-dim)" class="field-icon" />
+          <input
+            v-model="form.secretAccessKey"
+            type="password"
+            class="text-input"
+            :placeholder="akskPlaceholder"
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- Test Result Banner -->
     <Transition name="banner">
       <div v-if="testResult" class="test-banner" :class="testResult.ok ? 'ok' : 'fail'">
@@ -303,7 +335,17 @@ const form = ref({
   modelName: props.initial?.modelName ?? '',
   displayName: props.initial?.displayName ?? '',
   apiKey: props.initial?.apiKey ?? '',
+  accessKeyId: props.initial?.accessKeyId ?? '',
+  secretAccessKey: props.initial?.secretAccessKey ?? '',
 });
+
+// 火山方舟 Agent Plan / Coding Plan 的用量查询需要账号 AK/SK
+const showArkUsageFields = computed(() =>
+  /volces\.com\/api\/(plan|coding)/i.test(form.value.endpoint.trim())
+);
+const akskPlaceholder = computed(() =>
+  isEditMode.value && props.initial?.hasAkSk ? t('akskEditPlaceholder') : t('akskPlaceholder')
+);
 
 const errors = ref({ endpoint: '', modelName: '' });
 const showKey = ref(false);
@@ -453,10 +495,12 @@ async function fetchModelsForEndpoint(endpoint) {
 // Sync form when `initial` prop changes (e.g. switching between edit targets)
 watch(() => props.initial, (val) => {
   form.value = {
-    endpoint:    val?.endpoint    ?? '',
-    modelName:   val?.modelName   ?? '',
-    displayName: val?.displayName ?? '',
-    apiKey:      val?.apiKey      ?? '',
+    endpoint:        val?.endpoint        ?? '',
+    modelName:       val?.modelName       ?? '',
+    displayName:     val?.displayName     ?? '',
+    apiKey:          val?.apiKey          ?? '',
+    accessKeyId:     val?.accessKeyId     ?? '',
+    secretAccessKey: val?.secretAccessKey ?? '',
   };
   errors.value = { endpoint: '', modelName: '' };
   testResult.value = null;
@@ -538,6 +582,10 @@ async function handleSave(makeDefault = false) {
       displayName: form.value.displayName.trim() || form.value.modelName.trim(),
       apiKey: form.value.apiKey,
     };
+    if (showArkUsageFields.value) {
+      payload.accessKeyId = form.value.accessKeyId.trim();
+      payload.secretAccessKey = form.value.secretAccessKey.trim();
+    }
     const editId = props.initial?.id;
     const res = await fetch(
       editId != null ? `${props.apiBase}/models/${editId}` : `${props.apiBase}/models`,
@@ -850,6 +898,21 @@ watch(() => [form.value.endpoint, form.value.modelName, form.value.apiKey], () =
 }
 
 /* ===== Error ===== */
+.ark-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.ark-usage-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+
 .field-error {
   display: flex;
   align-items: center;
