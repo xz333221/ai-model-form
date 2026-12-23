@@ -1317,6 +1317,21 @@ export function createAiModelMiddleware(options = {}) {
     res.json({ id, message: '更新成功', model: publicModel(record) });
   });
 
+  // 保存模型优先级顺序（列表拖动排序后调用）。ids 必须是当前全部模型的完整排列。
+  router.post('/ai-model/models/reorder', (req, res) => {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds)) return res.status(400).json({ message: '缺少必填参数: ids' });
+    const ids = rawIds.map((v) => Number(v));
+    if (ids.some((n) => !Number.isInteger(n))) return res.status(400).json({ message: 'ids 必须是数字数组' });
+    const unique = new Set(ids);
+    if (unique.size !== ids.length || ids.length !== savedModels.size || !ids.every((id) => savedModels.has(id)))
+      return res.status(400).json({ message: '模型列表已变化，请刷新后重试' });
+    const ordered = ids.map((id) => [id, savedModels.get(id)]);
+    savedModels.clear();
+    for (const [id, record] of ordered) savedModels.set(id, record);
+    res.json({ ok: true, message: '排序已保存' });
+  });
+
   router.post('/ai-model/models/:id/default', (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!savedModels.has(id)) return res.status(404).json({ message: '模型不存在' });

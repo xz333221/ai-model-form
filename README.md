@@ -10,7 +10,7 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
 - "Save & Use" button when adding: saves the model and sets it as the default in one click
-- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, remaining quota/balance, a changeable default model, one-click config duplication, JSON import/export, and auto-select of an available model (add/edit open in a modal)
+- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, remaining quota/balance, a changeable default model, one-click config duplication, JSON import/export, and auto-select of an available model (add/edit open in a modal). Cards are grouped into **available** and **unavailable**; drag the grip handle to reorder them — the order is the fallback priority used by auto-select
 - Remaining quota/balance display after a successful connectivity test (DeepSeek, OpenRouter, Moonshot, Zhipu GLM, MiniMax Coding, Kimi Coding, OpenCode Go, Volcengine Ark Agent/Coding Plan via optional AK/SK)
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
@@ -129,10 +129,13 @@ app.use('/api', createAiModelMiddleware())
 | `export` | `{ count }` | Configs exported to a downloaded JSON file |
 | `set-default` | `{ id, model, auto? }` | Default model changed. `auto: true` when switched by the auto-select switch |
 | `auto-switch` | `{ from, to }` | Auto-select switch moved the default from an unreachable model to an available one |
+| `reorder` | `{ ids }` | Priority order saved after dragging cards; `ids` is the full ordered id list |
 | `test-success` | `{ id, ok, message, status }` | Saved model connectivity test passed |
 | `test-fail` | `{ id, ok, message }` | Saved model connectivity test failed |
 
 The header has an "Auto-select available model" switch (persisted in `localStorage` per `apiBase`). When enabled, it periodically tests the default model and, if it is unreachable while another saved model is reachable, automatically moves the default to that available model.
+
+Cards are grouped by connectivity status into **available** and **unavailable** sections. Dragging a card within its group (via the grip handle) calls `POST /ai-model/models/reorder` with the full ordered id list; the persisted order is also the fallback priority: when auto-switch picks a reachable model it takes the first available card in that order.
 
 ### Quota / balance display
 
@@ -169,6 +172,7 @@ The component also exposes `refresh()` and `testAll()` via template ref.
 | `GET` | `/ai-model/models/saved` | List saved model configs (API keys are masked, never returned in plain text) |
 | `GET` | `/ai-model/models/export` | Export all configs as JSON — **includes plaintext API keys** (for backup / migration) |
 | `POST` | `/ai-model/models/import` | Import configs (`{ models: [...] }` or an array), deduplicated by endpoint + model + apiKey; an item marked `isDefault` becomes the default |
+| `POST` | `/ai-model/models/reorder` | Save priority order (`{ ids: [...] }` — full ordered id list); `GET /ai-model/models/saved` returns models in this order |
 | `DELETE` | `/ai-model/models/:id` | Delete a saved model config (promotes the first remaining model if the default was deleted) |
 
 > Saved models are kept in memory by default — swap the `savedModels` Map for a database in production.

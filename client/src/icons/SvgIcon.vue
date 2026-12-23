@@ -41,5 +41,10 @@ const paths = computed(() => icons[props.name] ?? ['M12 12m-1 0a1 1 0 1 0 2 0 1 
   display: inline-block;
   vertical-align: middle;
   flex-shrink: 0;
+  /* Inherit the parent's color for `currentColor` icons: hosts may define a global
+     `.svg-icon { color: … }` rule (zen-gitsync does) that would otherwise win over
+     the button/text color and leave icons dark on colored buttons. Scoped selector
+     gets the extra attribute so it beats the host's single-class rule. */
+  color: inherit;
 }
 </style>

@@ -105,22 +105,59 @@
     </div>
 
     <!-- Model cards -->
-    <TransitionGroup v-else name="card" tag="div" class="model-list">
-      <div v-for="m in models" :key="m.id" class="model-card" :class="{ 'is-default': m.isDefault }">
-        <!-- Provider logo -->
-        <div class="model-logo-box">
-          <img
-            v-if="logoFor(m)"
-            class="model-logo"
-            :src="logoFor(m)"
-            alt=""
-            width="22"
-            height="22"
-            @error="onLogoError(m)"
-          />
-          <!-- Unknown provider: fall back to an initial tile -->
-          <span v-else class="model-logo-fallback" aria-hidden="true">{{ initialOf(m) }}</span>
-        </div>
+    <!-- Model cards: grouped by connectivity status; drag the grip handle to set priority -->
+    <template v-else>
+      <section
+        v-for="group in modelGroups"
+        :key="group.key"
+        class="model-group"
+        :class="`model-group--${group.key}`"
+      >
+        <header class="group-head">
+          <span class="group-dot" aria-hidden="true"></span>
+          <span class="group-title">{{ group.title }}</span>
+          <span class="count-pill">{{ group.models.length }}</span>
+          <span class="group-hint">{{ group.hint }}</span>
+        </header>
+        <div v-if="!group.models.length" class="group-empty">{{ group.empty }}</div>
+        <div v-else class="model-list">
+          <div
+            v-for="m in group.models"
+            :key="m.id"
+            class="model-card"
+            :class="{
+              'is-default': m.isDefault,
+              'is-dragging': dragState && dragState.id === m.id,
+              'is-drag-over': dragOverId === m.id && dragState && dragState.id !== m.id,
+            }"
+            @dragover="onDragOver(m, group.key, $event)"
+            @drop="onDrop(m, group.key, $event)"
+          >
+            <span
+              class="drag-handle"
+              draggable="true"
+              role="button"
+              :title="t('saved.dragHint')"
+              :aria-label="t('saved.dragHint')"
+              @dragstart="onDragStart(m, group.key, $event)"
+              @dragend="onDragEnd"
+            >
+              <SvgIcon name="grip" :size="14" color="currentColor" />
+            </span>
+            <!-- Provider logo -->
+            <div class="model-logo-box">
+              <img
+                v-if="logoFor(m)"
+                class="model-logo"
+                :src="logoFor(m)"
+                alt=""
+                width="22"
+                height="22"
+                @error="onLogoError(m)"
+              />
+              <!-- Unknown provider: fall back to an initial tile -->
+              <span v-else class="model-logo-fallback" aria-hidden="true">{{ initialOf(m) }}</span>
+            </div>
 
         <div class="model-info">
           <div class="model-name-row">
@@ -242,8 +279,10 @@
             <SvgIcon name="trash" :size="14" color="currentColor" />
           </button>
         </div>
-      </div>
-    </TransitionGroup>
+          </div>
+        </div>
+      </section>
+    </template>
 
     <!-- Add / Edit modal -->
     <Teleport to="body">
@@ -322,7 +361,7 @@ const props = defineProps({
   checkInterval: { type: Number, default: 60000 },
 });
 
-const emit = defineEmits(['save', 'delete', 'copy', 'import', 'export', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
+const emit = defineEmits(['save', 'delete', 'copy', 'import', 'export', 'set-default', 'auto-switch', 'test-success', 'test-fail', 'reorder']);
 
 const localeRef = computed(() => resolveLocale(props.locale));
 const { t } = useI18n(localeRef);
@@ -335,6 +374,9 @@ const testingAll = ref(false);
 const errorMsg = ref('');
 const errorHint = ref('');
 const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fail', message }
+// Last settled connectivity per id ('ok' | 'fail'): keeps a card in its current group while a
+// periodic re-test is in flight (statusMap becomes 'testing' during every poll).
+const settledStatus = ref({});
 const quotaMap = ref({}); // id -> { state: 'loading' | 'ok' | 'missing' | 'error', data?, message? }
 const logoIdx = ref({}); // id -> index into the CDN mirror list
 const busyId = ref(null);
@@ -400,6 +442,121 @@ function statusLabel(id) {
 function statusTitle(id) {
   const s = statusOf(id);
   return s.message || statusLabel(id);
+}
+
+// ===== Availability groups + drag priority =====
+function isModelAvailable(m) {
+  const state = statusOf(m.id).state;
+  if (state === 'ok') return true;
+  if (state === 'testing') return settledStatus.value[m.id] === 'ok';
+  return false;
+}
+
+const modelGroups = computed(() => [
+  {
+    key: 'available',
+    title: t('saved.groupAvailable'),
+    hint: t('saved.priorityHint'),
+    empty: t('saved.emptyAvailable'),
+    models: models.value.filter(isModelAvailable),
+  },
+  {
+    key: 'unavailable',
+    title: t('saved.groupUnavailable'),
+    hint: t('saved.dragHint'),
+    empty: t('saved.emptyUnavailable'),
+    models: models.value.filter(m => !isModelAvailable(m)),
+  },
+]);
+
+const dragState = ref(null); // { id, group }
+const dragOverId = ref(null);
+const reordering = ref(false);
+
+function onDragStart(m, group, e) {
+  if (reordering.value) { e.preventDefault(); return; }
+  dragState.value = { id: m.id, group };
+  dragOverId.value = null;
+  try {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(m.id));
+    // Use the whole card as the drag ghost instead of the tiny grip handle.
+    const card = e.currentTarget?.closest?.('.model-card');
+    if (card) e.dataTransfer.setDragImage(card, 24, 24);
+  } catch { /* synthetic events / older browsers */ }
+}
+
+function onDragOver(m, group, e) {
+  const drag = dragState.value;
+  if (!drag || drag.group !== group) return;
+  e.preventDefault();
+  try { e.dataTransfer.dropEffect = 'move'; } catch { /* ignore */ }
+  if (dragOverId.value !== m.id) dragOverId.value = m.id;
+}
+
+function onDragEnd() {
+  dragState.value = null;
+  dragOverId.value = null;
+}
+
+function onDrop(m, group, e) {
+  e.preventDefault();
+  const drag = dragState.value;
+  dragState.value = null;
+  dragOverId.value = null;
+  if (!drag || drag.group !== group || drag.id === m.id) return;
+  void reorderWithinGroup(group, drag.id, m.id);
+}
+
+/**
+ * Reorder one group by dragging `dragId` onto `targetId`. Group members keep their
+ * relative slots in the global models array (which is also the auto-switch priority order);
+ * the new order is persisted via POST /models/reorder and reverted if the request fails.
+ */
+async function reorderWithinGroup(group, dragId, targetId) {
+  if (reordering.value) return;
+  const current = models.value;
+  const memberIds = current
+    .filter(m => (group === 'available' ? isModelAvailable(m) : !isModelAvailable(m)))
+    .map(m => m.id);
+  const fromIdx = memberIds.indexOf(dragId);
+  const toIdx = memberIds.indexOf(targetId);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+
+  const nextGroupIds = memberIds.slice();
+  nextGroupIds.splice(fromIdx, 1);
+  const targetAfterRemove = nextGroupIds.indexOf(targetId);
+  nextGroupIds.splice(fromIdx < toIdx ? targetAfterRemove + 1 : targetAfterRemove, 0, dragId);
+
+  const memberSet = new Set(memberIds);
+  let cursor = 0;
+  const nextIds = current.map(m => (memberSet.has(m.id) ? nextGroupIds[cursor++] : m.id));
+  const prevOrder = current.slice();
+  const byId = new Map(current.map(m => [m.id, m]));
+  const nextModels = nextIds.map(id => byId.get(id)).filter(Boolean);
+
+  models.value = nextModels;
+  errorMsg.value = '';
+  errorHint.value = '';
+  reordering.value = true;
+  try {
+    const res = await fetch(`${props.apiBase}/models/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: nextIds }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    emit('reorder', { ids: nextIds });
+  } catch (e) {
+    models.value = prevOrder;
+    errorMsg.value = `${t('saved.reorderFailed')}: ${e.message}`;
+    errorHint.value = '';
+  } finally {
+    reordering.value = false;
+  }
 }
 
 // ===== Quota display helpers =====
@@ -489,6 +646,12 @@ async function refresh({ autoTest = true } = {}) {
     }
     statusMap.value = nextStatus;
 
+    const nextSettled = {};
+    for (const [k, v] of Object.entries(settledStatus.value)) {
+      if (ids.has(Number(k))) nextSettled[k] = v;
+    }
+    settledStatus.value = nextSettled;
+
     const nextLogoIdx = {};
     for (const k of Object.keys(logoIdx.value)) {
       if (ids.has(Number(k))) nextLogoIdx[k] = logoIdx.value[k];
@@ -540,12 +703,14 @@ async function testModel(id) {
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
       setStatus(id, { state: 'ok', message: data.message || t('okDefault') });
+      settledStatus.value = { ...settledStatus.value, [id]: 'ok' };
       // 连通后再查余额/额度（不阻塞连通状态更新）
       fetchQuota(id);
       emit('test-success', { id, ...data });
     } else {
       const failMsg = data.message || '';
       setStatus(id, { state: 'fail', message: failMsg || t('failDefault') });
+      settledStatus.value = { ...settledStatus.value, [id]: 'fail' };
       // 限流/额度不足导致连不上时仍尝试查额度，把剩余百分比展示出来
       if (/429|限流|额度/.test(failMsg)) fetchQuota(id, { silent: true });
       else clearQuota(id);
@@ -553,6 +718,7 @@ async function testModel(id) {
     }
   } catch (e) {
     setStatus(id, { state: 'fail', message: `${t('networkError')}: ${e.message}` });
+    settledStatus.value = { ...settledStatus.value, [id]: 'fail' };
     clearQuota(id);
     emit('test-fail', { id, message: e.message });
   }
@@ -615,6 +781,9 @@ async function copyModel(m) {
     if (newId != null && prevStatus && prevStatus.state !== 'testing') {
       // 克隆配置与原配置完全一致，直接沿用其连通状态与额度，避免重复请求
       setStatus(newId, prevStatus);
+      if (prevStatus.state === 'ok' || prevStatus.state === 'fail') {
+        settledStatus.value = { ...settledStatus.value, [newId]: prevStatus.state };
+      }
     } else if (props.autoTest && newId != null) {
       testModel(newId);
     }
@@ -1193,21 +1362,106 @@ defineExpose({ refresh, testAll });
 }
 
 /* ===== Model cards ===== */
+.model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.group-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.model-group--available .group-dot {
+  background: var(--success);
+}
+
+.model-group--unavailable .group-dot {
+  background: var(--text-muted);
+}
+
+.group-title {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.group-hint {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.group-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 9px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
 .model-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 38px;
+  margin-left: -6px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: grab;
+  transition: color var(--t), background var(--t);
+}
+
+.drag-handle:hover {
+  color: var(--text-dim);
+  background: var(--bg-elevated);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
 .model-card {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 12px 12px 14px;
+  padding: 12px 12px 12px 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  transition: border-color var(--t), box-shadow var(--t);
+  transition: border-color var(--t), box-shadow var(--t), opacity var(--t);
+}
+
+.model-card.is-dragging {
+  opacity: 0.45;
+}
+
+.model-card.is-drag-over {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-dim);
 }
 
 .model-card:hover {
@@ -1410,7 +1664,10 @@ defineExpose({ refresh, testAll });
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  /* Must stay above host overlays: Element Plus dialogs start at z-index 2000 and
+     increment per opened dialog, so a low value (was 1000) puts this modal behind
+     the host's settings dialog. */
+  z-index: 10000;
   display: flex;
   align-items: center;
   justify-content: center;
