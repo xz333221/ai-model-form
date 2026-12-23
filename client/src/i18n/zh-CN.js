@@ -47,6 +47,8 @@ export default {
     refresh: '刷新',
     testAll: '全部检测',
     testingAll: '检测中…',
+    autoSelect: '自动选择可用模型',
+    autoSelectHint: '开启后定时检测，当前默认模型不可用时自动切换到可用模型',
     default: '默认',
     setDefault: '设为默认',
     edit: '编辑',

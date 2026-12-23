@@ -115,6 +115,7 @@ app.use('/api', createAiModelMiddleware())
 | `theme` | `'dark' \| 'light'` | `'dark'` | Theme |
 | `locale` | `'zh-CN' \| 'en-US'` | `'zh-CN'` | UI language |
 | `auto-test` | `boolean` | `true` | Automatically test connectivity after loading / saving |
+| `check-interval` | `number` | `60000` | Polling interval (ms) for the "Auto-select available model" switch; `0` disables polling |
 
 ### `<SavedModelList>` Events
 
@@ -122,9 +123,12 @@ app.use('/api', createAiModelMiddleware())
 |-------|---------|-------------|
 | `save` | `{ endpoint, modelName, displayName, apiKey, id, isEdit }` | Model created or updated |
 | `delete` | `{ id }` | Model deleted |
-| `set-default` | `{ id, model }` | Default model changed |
+| `set-default` | `{ id, model, auto? }` | Default model changed. `auto: true` when switched by the auto-select switch |
+| `auto-switch` | `{ from, to }` | Auto-select switch moved the default from an unreachable model to an available one |
 | `test-success` | `{ id, ok, message, status }` | Saved model connectivity test passed |
 | `test-fail` | `{ id, ok, message }` | Saved model connectivity test failed |
+
+The header has an "Auto-select available model" switch (persisted in `localStorage` per `apiBase`). When enabled, it periodically tests the default model and, if it is unreachable while another saved model is reachable, automatically moves the default to that available model.
 
 The component also exposes `refresh()` and `testAll()` via template ref.
 

@@ -47,6 +47,8 @@ export default {
     refresh: 'Refresh',
     testAll: 'Test All',
     testingAll: 'Testing…',
+    autoSelect: 'Auto-select available model',
+    autoSelectHint: 'Periodically checks connectivity and switches the default when it becomes unavailable',
     default: 'Default',
     setDefault: 'Set as default',
     edit: 'Edit',

@@ -9,6 +9,18 @@
       </div>
       <div class="head-actions">
         <button
+          type="button"
+          role="switch"
+          class="auto-select"
+          :class="{ on: autoSelect }"
+          :aria-checked="autoSelect"
+          :title="t('saved.autoSelectHint')"
+          @click="toggleAutoSelect"
+        >
+          <span class="switch"><span class="switch-thumb"></span></span>
+          <span>{{ t('saved.autoSelect') }}</span>
+        </button>
+        <button
           v-if="models.length"
           type="button"
           class="btn btn-outline btn-sm"
@@ -253,9 +265,11 @@ const props = defineProps({
   },
   /** Auto-test connectivity after loading and saving */
   autoTest: { type: Boolean, default: true },
+  /** Polling interval (ms) for the auto-select switch; 0 disables polling */
+  checkInterval: { type: Number, default: 60000 },
 });
 
-const emit = defineEmits(['save', 'delete', 'set-default', 'test-success', 'test-fail']);
+const emit = defineEmits(['save', 'delete', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
 
 const localeRef = computed(() => resolveLocale(props.locale));
 const { t } = useI18n(localeRef);
@@ -272,6 +286,9 @@ const logoIdx = ref({}); // id -> index into the CDN mirror list
 const busyId = ref(null);
 const confirmId = ref(null);
 let confirmTimer = null;
+const autoSelect = ref(false);
+let autoCheckTimer = null;
+let autoSwitching = false;
 
 // undefined = hidden, null = adding, number = editing
 const editingId = ref(undefined);
@@ -352,6 +369,7 @@ async function refresh({ autoTest = true } = {}) {
     logoIdx.value = nextLogoIdx;
 
     if (autoTest && props.autoTest && models.value.length) await testAll();
+    if (autoSelect.value) await maybeAutoSwitch();
   } catch (e) {
     errorMsg.value = `${t('saved.loadFailed')}: ${e.message}`;
     errorHint.value = t('saved.loadFailedHint');
@@ -378,6 +396,7 @@ async function testModel(id) {
     setStatus(id, { state: 'fail', message: `${t('networkError')}: ${e.message}` });
     emit('test-fail', { id, message: e.message });
   }
+  await maybeAutoSwitch();
 }
 
 async function testAll() {
@@ -385,6 +404,7 @@ async function testAll() {
   testingAll.value = true;
   try {
     await Promise.all(models.value.map(m => testModel(m.id)));
+    await maybeAutoSwitch();
   } finally {
     testingAll.value = false;
   }
@@ -467,6 +487,84 @@ async function onFormSave(data) {
   if (props.autoTest && data.id != null) testModel(data.id);
 }
 
+// ===== Auto-select available model =====
+function autoSelectStorageKey() {
+  return `ai-model-form-auto-select:${props.apiBase}`;
+}
+function loadAutoSelect() {
+  try {
+    autoSelect.value = localStorage.getItem(autoSelectStorageKey()) === '1';
+  } catch {
+    autoSelect.value = false;
+  }
+}
+function persistAutoSelect() {
+  try {
+    localStorage.setItem(autoSelectStorageKey(), autoSelect.value ? '1' : '0');
+  } catch {
+    // storage unavailable — keep in-memory state only
+  }
+}
+function stopAutoPolling() {
+  if (autoCheckTimer) {
+    clearInterval(autoCheckTimer);
+    autoCheckTimer = null;
+  }
+}
+function startAutoPolling() {
+  stopAutoPolling();
+  const ms = Number(props.checkInterval);
+  if (!autoSelect.value || !(ms > 0)) return;
+  autoCheckTimer = setInterval(() => { runAutoCheck(); }, ms);
+}
+function toggleAutoSelect() {
+  autoSelect.value = !autoSelect.value;
+  persistAutoSelect();
+  if (autoSelect.value) {
+    startAutoPolling();
+    runAutoCheck();
+  } else {
+    stopAutoPolling();
+  }
+}
+
+/** 默认模型不可用且存在可用模型时，自动把默认切到可用模型 */
+async function maybeAutoSwitch() {
+  if (!autoSelect.value || autoSwitching) return;
+  const def = models.value.find(m => m.isDefault);
+  if (!def || statusOf(def.id).state !== 'fail') return;
+  const candidate = models.value.find(m => m.id !== def.id && statusOf(m.id).state === 'ok');
+  if (!candidate) return;
+  autoSwitching = true;
+  try {
+    const res = await fetch(`${props.apiBase}/models/${candidate.id}/default`, { method: 'POST' });
+    if (!res.ok) return;
+    models.value = models.value.map(x => ({ ...x, isDefault: x.id === candidate.id }));
+    const next = { ...candidate, isDefault: true };
+    emit('set-default', { id: candidate.id, model: next, auto: true });
+    emit('auto-switch', { from: def, to: next });
+  } catch {
+    // 网络失败保持原默认，下次检测重试
+  } finally {
+    autoSwitching = false;
+  }
+}
+
+/** 定时巡检：先测默认模型，只有它不可用时才去测其余模型并尝试切换 */
+async function runAutoCheck() {
+  if (!autoSelect.value || autoSwitching || !models.value.length) return;
+  const def = models.value.find(m => m.isDefault);
+  if (!def || statusOf(def.id).state === 'testing') return;
+  await testModel(def.id);
+  if (statusOf(def.id).state === 'ok') return;
+  // testModel 内可能已经完成自动切换，此时无需再测其余模型
+  if (models.value.find(m => m.isDefault)?.id !== def.id) return;
+  const others = models.value.filter(m => m.id !== def.id);
+  if (!others.length) return;
+  await Promise.all(others.map(m => testModel(m.id)));
+  await maybeAutoSwitch();
+}
+
 // ===== Lifecycle =====
 let prevBodyOverflow = '';
 let bodyLocked = false;
@@ -496,6 +594,8 @@ watch(() => props.apiBase, () => {
   statusMap.value = {};
   logoIdx.value = {};
   editingId.value = undefined;
+  loadAutoSelect();
+  startAutoPolling();
   refresh();
 });
 
@@ -504,12 +604,19 @@ watch(() => props.theme, () => {
   logoIdx.value = {};
 });
 
+watch(() => props.checkInterval, () => {
+  if (autoSelect.value) startAutoPolling();
+});
+
 onMounted(() => {
+  loadAutoSelect();
   refresh();
+  startAutoPolling();
   window.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
   clearTimeout(confirmTimer);
+  stopAutoPolling();
   syncBodyScroll(false);
   window.removeEventListener('keydown', onKeydown);
 });
@@ -560,6 +667,64 @@ defineExpose({ refresh, testAll });
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+/* ===== Auto-select switch ===== */
+.auto-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--t);
+}
+
+.auto-select:hover,
+.auto-select.on {
+  color: var(--text);
+}
+
+.switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background var(--t);
+  flex-shrink: 0;
+}
+
+.auto-select.on .switch {
+  background: var(--primary);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: transform var(--t);
+}
+
+.auto-select.on .switch-thumb {
+  transform: translateX(12px);
+}
+
+.auto-select:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 /* ===== Buttons ===== */
