@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { AddModelForm, SvgIcon, icons } from 'ai-model-form/client'
 import 'ai-model-form/dist/ai-model-form.css'
 
@@ -76,6 +76,7 @@ async function deleteSaved(id) {
   await fetch(`${apiBase.value}/models/${id}`, { method: 'DELETE' })
   refreshSaved()
 }
+onMounted(refreshSaved)
 
 // === Icon preview ===
 const iconNames = Object.keys(icons)
