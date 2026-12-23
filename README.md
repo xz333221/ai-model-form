@@ -133,9 +133,9 @@ app.use('/api', createAiModelMiddleware())
 | `test-success` | `{ id, ok, message, status }` | Saved model connectivity test passed |
 | `test-fail` | `{ id, ok, message }` | Saved model connectivity test failed |
 
-The header has an "Auto-select available model" switch (persisted in `localStorage` per `apiBase`). When enabled, it periodically tests the default model and, if it is unreachable while another saved model is reachable, automatically moves the default to that available model.
+The header has an "Auto-select available model" switch (persisted in `localStorage` per `apiBase`; **enabled by default**, only an explicit `'0'` turns it off). When enabled, it periodically tests the default model and, if it is unreachable while another saved model is reachable, automatically moves the default to that available model.
 
-Cards are grouped by connectivity status into **available** and **unavailable** sections. Dragging a card within its group (via the grip handle) calls `POST /ai-model/models/reorder` with the full ordered id list; the persisted order is also the fallback priority: when auto-switch picks a reachable model it takes the first available card in that order.
+Cards are grouped by connectivity status into collapsible **available** and **unavailable** sections (the unavailable group starts collapsed). Dragging a card within its group (via the grip handle) calls `POST /ai-model/models/reorder` with the full ordered id list; the persisted order is also the fallback priority: when auto-switch picks a reachable model it takes the first available card in that order.
 
 ### Quota / balance display
 

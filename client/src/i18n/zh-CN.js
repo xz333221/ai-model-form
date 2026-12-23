@@ -79,6 +79,8 @@ export default {
     priorityHint: '拖动排序；自动切换时优先使用排在前面的可用模型',
     dragHint: '拖动调整顺序',
     reorderFailed: '保存排序失败',
+    collapse: '折叠',
+    expand: '展开',
     quotaRemaining: '剩余额度',
     quotaMissingAkSk: '剩余额度：需配置 AK/SK',
     quotaFailed: '剩余额度查询失败',

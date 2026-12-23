@@ -113,12 +113,26 @@
         class="model-group"
         :class="`model-group--${group.key}`"
       >
-        <header class="group-head">
+        <button
+          type="button"
+          class="group-head"
+          :class="{ 'is-collapsed': isCollapsed(group.key) }"
+          :aria-expanded="!isCollapsed(group.key)"
+          :title="isCollapsed(group.key) ? t('saved.expand') : t('saved.collapse')"
+          @click="toggleGroup(group.key)"
+        >
+          <SvgIcon
+            :name="isCollapsed(group.key) ? 'chevronRight' : 'chevronDown'"
+            :size="12"
+            color="currentColor"
+            class="group-chevron"
+          />
           <span class="group-dot" aria-hidden="true"></span>
           <span class="group-title">{{ group.title }}</span>
           <span class="count-pill">{{ group.models.length }}</span>
           <span class="group-hint">{{ group.hint }}</span>
-        </header>
+        </button>
+        <template v-if="!isCollapsed(group.key)">
         <div v-if="!group.models.length" class="group-empty">{{ group.empty }}</div>
         <div v-else class="model-list">
           <div
@@ -281,6 +295,7 @@
         </div>
           </div>
         </div>
+        </template>
       </section>
     </template>
 
@@ -472,6 +487,15 @@ const modelGroups = computed(() => [
 const dragState = ref(null); // { id, group }
 const dragOverId = ref(null);
 const reordering = ref(false);
+// Groups are collapsible; the unavailable group starts collapsed so broken models don't
+// push the usable ones off screen (user can expand it to inspect/test/reorder failures).
+const collapsedGroups = ref({ available: false, unavailable: true });
+function isCollapsed(key) {
+  return Boolean(collapsedGroups.value[key]);
+}
+function toggleGroup(key) {
+  collapsedGroups.value = { ...collapsedGroups.value, [key]: !collapsedGroups.value[key] };
+}
 
 function onDragStart(m, group, e) {
   if (reordering.value) { e.preventDefault(); return; }
@@ -941,9 +965,10 @@ function autoSelectStorageKey() {
 }
 function loadAutoSelect() {
   try {
-    autoSelect.value = localStorage.getItem(autoSelectStorageKey()) === '1';
+    // Opt-out rather than opt-in: auto-select is ON by default; only an explicit "0" disables it.
+    autoSelect.value = localStorage.getItem(autoSelectStorageKey()) !== '0';
   } catch {
-    autoSelect.value = false;
+    autoSelect.value = true;
   }
 }
 function persistAutoSelect() {
@@ -1372,9 +1397,28 @@ defineExpose({ refresh, testAll });
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 2px 2px 0;
+  width: 100%;
+  padding: 3px 2px 1px;
+  border: none;
+  background: none;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
+  color: var(--text-dim);
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-head:hover {
+  color: var(--text);
+}
+
+.group-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.group-head:hover .group-chevron {
   color: var(--text-dim);
 }
 

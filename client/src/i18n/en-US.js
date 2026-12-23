@@ -79,6 +79,8 @@ export default {
     priorityHint: 'Drag to set priority; auto-switch picks the first available model',
     dragHint: 'Drag to reorder',
     reorderFailed: 'Failed to save order',
+    collapse: 'Collapse',
+    expand: 'Expand',
     quotaRemaining: 'Remaining',
     quotaMissingAkSk: 'Remaining: AK/SK required',
     quotaFailed: 'Failed to fetch quota',
