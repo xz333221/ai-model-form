@@ -632,6 +632,11 @@ async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
     clearTimeout(timer);
     if (fetchRes.ok)
       return { ok: true, message: '连接成功', status: fetchRes.status };
+    if (fetchRes.status === 429) {
+      const err = await readErrorBody(fetchRes);
+      const detail = err?.message ? `：${err.message}` : '';
+      return { ok: false, message: `接口限流或额度不足 (429)${detail}` };
+    }
     // 400 有两种含义，必须看错误码区分：
     //   「探活参数被拒」(如 o 系/Gemini 嫌 max_tokens 太小) → 模型和 Key 都是好的，算成功
     //   「模型不可用」(模型名不存在 / 走错了协议族)     → 必须报失败，否则打错模型名也会显示连接成功
@@ -829,7 +834,16 @@ async function queryZhipuQuota(record, timeoutMs) {
   return { ok: true, supported: true, kind: 'usage', windows };
 }
 
-// ---- MiniMax Coding Plan ----
+function parsePercent(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const n = parseFloat(value.replace('%', '').trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+// ---- MiniMax Coding Plan / Token Plan（M Plan）----
 async function queryMiniMaxQuota(record, timeoutMs, isCn) {
   const base = isCn ? 'https://api.minimaxi.com' : 'https://api.minimax.io';
   const res = await quotaHttpGet(`${base}/v1/api/openplatform/coding_plan/remains`, {
@@ -838,24 +852,39 @@ async function queryMiniMaxQuota(record, timeoutMs, isCn) {
   }, timeoutMs);
   if (!res.ok) return quotaHttpError(res.status);
   const statusCode = res.json?.base_resp?.status_code;
-  // 非编程套餐的 Key 也会走到这里：按不支持处理，避免每张卡都挂一条失败提示
+  // 非套餐的 Key 也会走到这里：按不支持处理，避免每张卡都挂一条失败提示
   if (statusCode != null && statusCode !== 0) return { ok: true, supported: false };
   const items = Array.isArray(res.json?.model_remains) ? res.json.model_remains : [];
   const item = items.find(i => i?.model_name === 'general');
   if (!item) return { ok: true, supported: false };
   const windows = [];
-  const remain5 = toNumber(item.current_interval_remaining_percent);
-  if (remain5 != null) {
-    const w = normalizeWindow('five_hour', 100 - remain5, toIsoTime(item.end_time));
-    if (w) windows.push(w);
-  }
-  if (item.current_weekly_status === 1) {
-    const remainW = toNumber(item.current_weekly_remaining_percent);
-    if (remainW != null) {
-      const w = normalizeWindow('weekly', 100 - remainW, toIsoTime(item.weekly_end_time));
-      if (w) windows.push(w);
+  const addWindow = (key, status, remainRaw, usedRaw, resetsAt) => {
+    // status：1 正常 / 2 已用尽 / 3 无此限制
+    if (status === 3) return;
+    let remaining = toNumber(remainRaw);
+    if (remaining == null) {
+      const used = parsePercent(usedRaw);
+      if (used == null) return;
+      remaining = 100 - used;
     }
-  }
+    if (status === 2) remaining = 0;
+    const w = normalizeWindow(key, 100 - remaining, toIsoTime(resetsAt));
+    if (w) windows.push(w);
+  };
+  addWindow(
+    'five_hour',
+    item.current_interval_status,
+    item.current_interval_remaining_percent,
+    item.current_interval_used_percent,
+    item.end_time
+  );
+  addWindow(
+    'weekly',
+    item.current_weekly_status,
+    item.current_weekly_remaining_percent,
+    item.current_weekly_used_percent,
+    item.weekly_end_time
+  );
   if (!windows.length) return { ok: true, supported: false };
   return { ok: true, supported: true, kind: 'usage', windows };
 }

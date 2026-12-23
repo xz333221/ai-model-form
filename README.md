@@ -144,7 +144,7 @@ After a saved model passes its connectivity test, `<SavedModelList>` also calls 
 | OpenRouter | `GET https://openrouter.ai/api/v1/credits` | remaining credits (purchased − used) |
 | Moonshot / Kimi | `GET https://api.moonshot.cn/v1/users/me/balance` | remaining balance |
 | Zhipu GLM | `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit` | 5h / weekly remaining % |
-| MiniMax Coding | `GET https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains` | 5h / weekly remaining % |
+| MiniMax Coding / Token Plan (M Plan) | `GET https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains` | 5h / weekly remaining % (exhausted weekly window shows 0%) |
 | Kimi Coding | `GET https://api.kimi.com/coding/v1/usages` | 5h / weekly remaining % |
 | OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage` | 5h / weekly / monthly remaining % |
 | Volcengine Ark Agent / Coding Plan | `open.volcengineapi.com` OpenAPI (`GetAFPUsage` / `GetCodingPlanUsage`, signed with AK/SK) | 5h / weekly / monthly remaining % |

@@ -512,13 +512,14 @@ async function refresh({ autoTest = true } = {}) {
 }
 
 // ===== Connectivity =====
-async function fetchQuota(id) {
+async function fetchQuota(id, { silent = false } = {}) {
   setQuota(id, { state: 'loading' });
   try {
     const res = await fetch(`${props.apiBase}/models/${id}/quota`, { cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (res.status === 404) { clearQuota(id); return; }
     if (!res.ok || data.ok === false) {
+      if (silent) { clearQuota(id); return; }
       if (data.code === 'missing_aksk') setQuota(id, { state: 'missing', message: data.message || '' });
       else setQuota(id, { state: 'error', message: data.message || `HTTP ${res.status}` });
       return;
@@ -526,6 +527,7 @@ async function fetchQuota(id) {
     if (!data.supported) { clearQuota(id); return; }
     setQuota(id, { state: 'ok', data });
   } catch (e) {
+    if (silent) { clearQuota(id); return; }
     setQuota(id, { state: 'error', message: e.message });
   }
 }
@@ -542,8 +544,11 @@ async function testModel(id) {
       fetchQuota(id);
       emit('test-success', { id, ...data });
     } else {
-      setStatus(id, { state: 'fail', message: data.message || t('failDefault') });
-      clearQuota(id);
+      const failMsg = data.message || '';
+      setStatus(id, { state: 'fail', message: failMsg || t('failDefault') });
+      // 限流/额度不足导致连不上时仍尝试查额度，把剩余百分比展示出来
+      if (/429|限流|额度/.test(failMsg)) fetchQuota(id, { silent: true });
+      else clearQuota(id);
       emit('test-fail', { id, ...data });
     }
   } catch (e) {
