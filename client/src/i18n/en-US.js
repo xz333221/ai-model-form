@@ -4,6 +4,7 @@ export default {
   endpointPlaceholder: 'Select or type an endpoint URL',
   apiKey: 'API Key',
   apiKeyPlaceholder: 'Enter API Key',
+  apiKeyEditPlaceholder: 'Leave blank to keep the existing key',
   model: 'Model',
   modelPlaceholder: 'Select or type a model',
   displayName: 'Display Name',
@@ -28,6 +29,34 @@ export default {
 
   // Actions
   cancel: 'Cancel',
+
+  // Saved model list
+  saved: {
+    title: 'Saved Models',
+    add: 'Add Model',
+    addTitle: 'Add Model',
+    editTitle: 'Edit Model',
+    close: 'Close',
+    loading: 'Loading…',
+    empty: 'No models configured',
+    emptyHint: 'Click "Add Model" to configure your first AI model endpoint',
+    refresh: 'Refresh',
+    testAll: 'Test All',
+    testingAll: 'Testing…',
+    default: 'Default',
+    setDefault: 'Set as default',
+    edit: 'Edit',
+    delete: 'Delete',
+    confirmDelete: 'Confirm delete',
+    test: 'Test connection',
+    testing: 'Testing',
+    connected: 'Connected',
+    failed: 'Unreachable',
+    untested: 'Not tested',
+    loadFailed: 'Failed to load',
+    updateFailed: 'Operation failed',
+    loadFailedHint: 'Cannot reach the backend API. Make sure the ai-model-form server middleware is mounted.',
+  },
 
   // Providers — 25 built-in
   provider: {

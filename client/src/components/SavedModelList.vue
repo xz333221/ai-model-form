@@ -1,0 +1,962 @@
+<template>
+  <div class="saved-wrap" :style="themeVars">
+    <!-- Header -->
+    <div class="list-head">
+      <div class="list-title">
+        <SvgIcon name="server" :size="16" color="var(--text-dim)" />
+        <span>{{ t('saved.title') }}</span>
+        <span v-if="models.length" class="count-pill">{{ models.length }}</span>
+      </div>
+      <div class="head-actions">
+        <button
+          v-if="models.length"
+          type="button"
+          class="btn btn-outline btn-sm"
+          :disabled="testingAll"
+          @click="testAll"
+        >
+          <SvgIcon :name="testingAll ? 'loader' : 'zap'" :size="13" color="currentColor" :class="{ spin: testingAll }" />
+          {{ testingAll ? t('saved.testingAll') : t('saved.testAll') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          :disabled="loading"
+          @click="refresh()"
+        >
+          <SvgIcon :name="loading ? 'loader' : 'refresh'" :size="13" color="currentColor" :class="{ spin: loading }" />
+          {{ t('saved.refresh') }}
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" @click="openAdd">
+          <SvgIcon name="plus" :size="13" color="currentColor" />
+          {{ t('saved.add') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Error banner -->
+    <Transition name="banner">
+      <div v-if="errorMsg" class="error-banner">
+        <SvgIcon name="alertCircle" :size="14" color="var(--error)" class="error-icon" />
+        <div class="error-body">
+          <span>{{ errorMsg }}</span>
+          <span v-if="errorHint" class="error-hint">{{ errorHint }}</span>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- Initial loading -->
+    <div v-if="loading && !models.length" class="list-empty">
+      <SvgIcon name="loader" :size="18" color="var(--text-muted)" class="spin" />
+      <p class="empty-title">{{ t('saved.loading') }}</p>
+    </div>
+
+    <!-- Empty state -->
+    <div v-else-if="!models.length" class="list-empty">
+      <div class="empty-icon">
+        <SvgIcon name="cpu" :size="22" color="var(--text-muted)" />
+      </div>
+      <p class="empty-title">{{ t('saved.empty') }}</p>
+      <p class="empty-desc">{{ t('saved.emptyHint') }}</p>
+      <button type="button" class="btn btn-primary btn-sm" @click="openAdd">
+        <SvgIcon name="plus" :size="13" color="currentColor" />
+        {{ t('saved.add') }}
+      </button>
+    </div>
+
+    <!-- Model cards -->
+    <TransitionGroup v-else name="card" tag="div" class="model-list">
+      <div v-for="m in models" :key="m.id" class="model-card" :class="{ 'is-default': m.isDefault }">
+        <!-- Provider logo -->
+        <div class="model-logo-box">
+          <img
+            v-if="logoFor(m)"
+            class="model-logo"
+            :src="logoFor(m)"
+            alt=""
+            width="22"
+            height="22"
+            @error="onLogoError(m)"
+          />
+          <!-- Unknown provider: fall back to an initial tile -->
+          <span v-else class="model-logo-fallback" aria-hidden="true">{{ initialOf(m) }}</span>
+        </div>
+
+        <div class="model-info">
+          <div class="model-name-row">
+            <span class="model-name" :title="m.displayName || m.modelName">{{ m.displayName || m.modelName }}</span>
+            <span v-if="m.isDefault" class="default-badge">
+              <SvgIcon name="star" :size="10" color="currentColor" />
+              {{ t('saved.default') }}
+            </span>
+            <span class="status-pill" :class="`is-${statusOf(m.id).state}`" :title="statusTitle(m.id)">
+              <SvgIcon
+                v-if="statusOf(m.id).state === 'testing'"
+                name="loader"
+                :size="10"
+                color="currentColor"
+                class="spin"
+              />
+              <span v-else class="status-dot"></span>
+              {{ statusLabel(m.id) }}
+            </span>
+          </div>
+
+          <div class="model-meta">
+            <span class="meta-model" :title="m.modelName">{{ m.modelName }}</span>
+            <span class="meta-dot"></span>
+            <span class="meta-endpoint" :title="m.endpoint">{{ m.endpoint }}</span>
+          </div>
+
+          <div v-if="m.apiKeyMasked" class="model-key">
+            <SvgIcon name="key" :size="11" color="var(--text-muted)" />
+            <span>{{ m.apiKeyMasked }}</span>
+          </div>
+
+          <div
+            v-if="statusOf(m.id).state === 'fail' && statusOf(m.id).message"
+            class="status-msg"
+            :title="statusOf(m.id).message"
+          >
+            {{ statusOf(m.id).message }}
+          </div>
+        </div>
+
+        <div class="model-actions">
+          <button
+            v-if="!m.isDefault"
+            type="button"
+            class="icon-btn"
+            :title="t('saved.setDefault')"
+            :aria-label="t('saved.setDefault')"
+            :disabled="busyId === m.id"
+            @click="setDefault(m)"
+          >
+            <SvgIcon name="star" :size="14" color="currentColor" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            :title="t('saved.test')"
+            :aria-label="t('saved.test')"
+            :disabled="statusOf(m.id).state === 'testing'"
+            @click="testModel(m.id)"
+          >
+            <SvgIcon
+              :name="statusOf(m.id).state === 'testing' ? 'loader' : 'zap'"
+              :size="14"
+              color="currentColor"
+              :class="{ spin: statusOf(m.id).state === 'testing' }"
+            />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            :title="t('saved.edit')"
+            :aria-label="t('saved.edit')"
+            @click="openEdit(m)"
+          >
+            <SvgIcon name="edit" :size="14" color="currentColor" />
+          </button>
+          <button
+            v-if="confirmId === m.id"
+            type="button"
+            class="confirm-btn"
+            @click="remove(m.id)"
+          >
+            {{ t('saved.confirmDelete') }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="icon-btn danger"
+            :title="t('saved.delete')"
+            :aria-label="t('saved.delete')"
+            @click="askDelete(m.id)"
+          >
+            <SvgIcon name="trash" :size="14" color="currentColor" />
+          </button>
+        </div>
+      </div>
+    </TransitionGroup>
+
+    <!-- Add / Edit form -->
+    <Transition name="banner">
+      <div v-if="editingId !== undefined" ref="formPanelRef" class="form-panel">
+        <div class="form-panel-head">
+          <span class="form-panel-title">
+            <SvgIcon :name="editingId === null ? 'plus' : 'edit'" :size="14" color="var(--text-dim)" />
+            {{ editingId === null ? t('saved.addTitle') : t('saved.editTitle') }}
+          </span>
+          <button
+            type="button"
+            class="icon-btn"
+            :title="t('saved.close')"
+            :aria-label="t('saved.close')"
+            @click="closeForm"
+          >
+            <SvgIcon name="close" :size="14" color="currentColor" />
+          </button>
+        </div>
+        <AddModelForm
+          :key="editingId ?? '__new__'"
+          :api-base="apiBase"
+          :initial="editingInitial"
+          :theme="theme"
+          :locale="locale"
+          @save="onFormSave"
+          @cancel="closeForm"
+          @test-success="emit('test-success', $event)"
+          @test-fail="emit('test-fail', $event)"
+        />
+      </div>
+    </Transition>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import AddModelForm from './AddModelForm.vue';
+import SvgIcon from '../icons/SvgIcon.vue';
+import { useI18n, resolveLocale, SUPPORTED_LOCALES, DEFAULT_LOCALE } from '../i18n/useI18n.js';
+import { providerLogoCandidatesForEndpoint } from '../utils/providerLogo.js';
+import { themeVarsFor } from '../utils/theme.js';
+
+const props = defineProps({
+  /** Base URL for the API middleware, e.g. '/api/ai-model' */
+  apiBase: { type: String, default: '/api/ai-model' },
+  /** Current theme: 'dark' | 'light' */
+  theme: { type: String, default: 'dark' },
+  /** UI language: 'zh-CN' | 'en-US' */
+  locale: {
+    type: String,
+    default: DEFAULT_LOCALE,
+    validator: (v) => SUPPORTED_LOCALES.includes(v) || v == null || v === '',
+  },
+  /** Auto-test connectivity after loading and saving */
+  autoTest: { type: Boolean, default: true },
+});
+
+const emit = defineEmits(['save', 'delete', 'set-default', 'test-success', 'test-fail']);
+
+const localeRef = computed(() => resolveLocale(props.locale));
+const { t } = useI18n(localeRef);
+const themeVars = computed(() => themeVarsFor(props.theme));
+
+// ===== State =====
+const models = ref([]);
+const loading = ref(false);
+const testingAll = ref(false);
+const errorMsg = ref('');
+const errorHint = ref('');
+const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fail', message }
+const logoIdx = ref({}); // id -> index into the CDN mirror list
+const busyId = ref(null);
+const confirmId = ref(null);
+let confirmTimer = null;
+
+// undefined = hidden, null = adding, number = editing
+const editingId = ref(undefined);
+const formPanelRef = ref(null);
+
+const editingInitial = computed(() => {
+  if (editingId.value === null || editingId.value === undefined) return null;
+  const m = models.value.find(x => x.id === editingId.value);
+  if (!m) return null;
+  // 列表接口只返回脱敏 Key，编辑时留空提交即保持原 Key 不变
+  return {
+    id: m.id,
+    endpoint: m.endpoint,
+    modelName: m.modelName,
+    displayName: m.displayName,
+    apiKey: '',
+  };
+});
+
+// ===== Presentation helpers =====
+function logoFor(m) {
+  const list = providerLogoCandidatesForEndpoint(m.endpoint, props.theme);
+  return list[logoIdx.value[m.id] || 0] || '';
+}
+function onLogoError(m) {
+  // Try the next CDN mirror; once exhausted logoFor() returns '' and the initial tile shows
+  logoIdx.value = { ...logoIdx.value, [m.id]: (logoIdx.value[m.id] || 0) + 1 };
+}
+function initialOf(m) {
+  const name = (m.displayName || m.modelName || '').trim();
+  return name ? name.charAt(0).toUpperCase() : '?';
+}
+
+function statusOf(id) {
+  return statusMap.value[id] || { state: 'untested', message: '' };
+}
+function setStatus(id, status) {
+  statusMap.value = { ...statusMap.value, [id]: status };
+}
+function statusLabel(id) {
+  const state = statusOf(id).state;
+  if (state === 'ok') return t('saved.connected');
+  if (state === 'fail') return t('saved.failed');
+  if (state === 'testing') return t('saved.testing');
+  return t('saved.untested');
+}
+function statusTitle(id) {
+  const s = statusOf(id);
+  return s.message || statusLabel(id);
+}
+
+// ===== Data loading =====
+async function refresh({ autoTest = true } = {}) {
+  loading.value = true;
+  errorMsg.value = '';
+  errorHint.value = '';
+  try {
+    const res = await fetch(`${props.apiBase}/models/saved`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    models.value = Array.isArray(data.models) ? data.models : [];
+
+    // Drop statuses / broken-logo flags of models that no longer exist
+    const ids = new Set(models.value.map(m => m.id));
+    const nextStatus = {};
+    for (const [k, v] of Object.entries(statusMap.value)) {
+      if (ids.has(Number(k))) nextStatus[k] = v;
+    }
+    statusMap.value = nextStatus;
+
+    const nextLogoIdx = {};
+    for (const k of Object.keys(logoIdx.value)) {
+      if (ids.has(Number(k))) nextLogoIdx[k] = logoIdx.value[k];
+    }
+    logoIdx.value = nextLogoIdx;
+
+    if (autoTest && props.autoTest && models.value.length) await testAll();
+  } catch (e) {
+    errorMsg.value = `${t('saved.loadFailed')}: ${e.message}`;
+    errorHint.value = t('saved.loadFailedHint');
+  } finally {
+    loading.value = false;
+  }
+}
+
+// ===== Connectivity =====
+async function testModel(id) {
+  if (statusOf(id).state === 'testing') return;
+  setStatus(id, { state: 'testing', message: '' });
+  try {
+    const res = await fetch(`${props.apiBase}/models/${id}/test`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      setStatus(id, { state: 'ok', message: data.message || t('okDefault') });
+      emit('test-success', { id, ...data });
+    } else {
+      setStatus(id, { state: 'fail', message: data.message || t('failDefault') });
+      emit('test-fail', { id, ...data });
+    }
+  } catch (e) {
+    setStatus(id, { state: 'fail', message: `${t('networkError')}: ${e.message}` });
+    emit('test-fail', { id, message: e.message });
+  }
+}
+
+async function testAll() {
+  if (testingAll.value || !models.value.length) return;
+  testingAll.value = true;
+  try {
+    await Promise.all(models.value.map(m => testModel(m.id)));
+  } finally {
+    testingAll.value = false;
+  }
+}
+
+// ===== Mutations =====
+async function setDefault(m) {
+  if (busyId.value != null) return;
+  busyId.value = m.id;
+  errorMsg.value = '';
+  errorHint.value = '';
+  try {
+    const res = await fetch(`${props.apiBase}/models/${m.id}/default`, { method: 'POST' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    models.value = models.value.map(x => ({ ...x, isDefault: x.id === m.id }));
+    emit('set-default', { id: m.id, model: { ...m, isDefault: true } });
+  } catch (e) {
+    errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
+  } finally {
+    busyId.value = null;
+  }
+}
+
+function askDelete(id) {
+  confirmId.value = id;
+  clearTimeout(confirmTimer);
+  confirmTimer = setTimeout(() => {
+    if (confirmId.value === id) confirmId.value = null;
+  }, 3000);
+}
+
+async function remove(id) {
+  clearTimeout(confirmTimer);
+  confirmId.value = null;
+  busyId.value = id;
+  errorMsg.value = '';
+  errorHint.value = '';
+  try {
+    const res = await fetch(`${props.apiBase}/models/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    if (editingId.value === id) editingId.value = undefined;
+    emit('delete', { id });
+    await refresh({ autoTest: false });
+  } catch (e) {
+    errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
+  } finally {
+    busyId.value = null;
+  }
+}
+
+// ===== Add / edit form =====
+function scrollToForm() {
+  nextTick(() => {
+    formPanelRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+function openAdd() {
+  confirmId.value = null;
+  editingId.value = null;
+  scrollToForm();
+}
+function openEdit(m) {
+  confirmId.value = null;
+  editingId.value = m.id;
+  scrollToForm();
+}
+function closeForm() {
+  editingId.value = undefined;
+}
+
+async function onFormSave(data) {
+  const isEdit = editingId.value !== null && editingId.value !== undefined;
+  editingId.value = undefined;
+  emit('save', { ...data, isEdit });
+  await refresh({ autoTest: false });
+  if (props.autoTest && data.id != null) testModel(data.id);
+}
+
+// ===== Lifecycle =====
+watch(() => props.apiBase, () => {
+  models.value = [];
+  statusMap.value = {};
+  logoIdx.value = {};
+  editingId.value = undefined;
+  refresh();
+});
+
+watch(() => props.theme, () => {
+  // 单色 logo 按主题切换 dark/light 目录，从头重新尝试镜像链
+  logoIdx.value = {};
+});
+
+onMounted(() => refresh());
+onBeforeUnmount(() => clearTimeout(confirmTimer));
+
+defineExpose({ refresh, testAll });
+</script>
+
+<style scoped>
+.saved-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  font-family: var(--font);
+}
+
+/* ===== Header ===== */
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.list-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -.1px;
+}
+
+.count-pill {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--primary-dim);
+  color: var(--primary);
+}
+
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ===== Buttons ===== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t), border-color var(--t), color var(--t), opacity var(--t), box-shadow var(--t);
+}
+
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-outline {
+  background: none;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.btn-outline:hover:not(:disabled) {
+  border-color: var(--border-focus);
+  background: var(--primary-dim);
+  color: var(--primary);
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  box-shadow: 0 0 0 3px var(--primary-dim);
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--t), color var(--t), opacity var(--t);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.icon-btn.danger:hover:not(:disabled) {
+  background: var(--error-dim);
+  color: var(--error);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.icon-btn:focus-visible,
+.confirm-btn:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.confirm-btn {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--error);
+  background: var(--error-dim);
+  color: var(--error);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--t), color var(--t);
+}
+
+.confirm-btn:hover {
+  background: var(--error);
+  color: #fff;
+}
+
+/* ===== Error banner ===== */
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--error-dim);
+  border: 1px solid rgba(239, 68, 68, .25);
+  color: var(--error);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.error-icon {
+  margin-top: 2px;
+}
+
+.error-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.error-hint {
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+/* ===== Empty / loading ===== */
+.list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  text-align: center;
+}
+
+.empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.empty-desc {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+/* ===== Model cards ===== */
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.model-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 12px 12px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition: border-color var(--t), box-shadow var(--t);
+}
+
+.model-card:hover {
+  border-color: var(--border-focus);
+}
+
+.model-card.is-default {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-dim);
+}
+
+.model-logo-box {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.model-logo {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.model-logo-fallback {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.model-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.model-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.default-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--primary-dim);
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.status-pill.is-ok {
+  background: var(--success-dim);
+  color: var(--success);
+}
+
+.status-pill.is-fail {
+  background: var(--error-dim);
+  color: var(--error);
+}
+
+.status-pill.is-testing {
+  background: var(--primary-dim);
+  color: var(--primary);
+}
+
+.status-pill.is-untested {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.model-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  min-width: 0;
+}
+
+.meta-model {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-dim);
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.meta-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.meta-endpoint {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-key {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.status-msg {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--error);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* ===== Add / edit form panel ===== */
+.form-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.form-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.form-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ===== Transitions ===== */
+.card-enter-active,
+.card-leave-active {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.card-enter-from,
+.card-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.card-move {
+  transition: transform 180ms ease;
+}
+
+.banner-enter-active,
+.banner-leave-active {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.banner-enter-from,
+.banner-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
+@media (max-width: 480px) {
+  .model-card {
+    flex-wrap: wrap;
+  }
+
+  .model-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: -4px;
+  }
+}
+</style>

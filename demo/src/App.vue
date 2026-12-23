@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { AddModelForm, SvgIcon, icons } from 'ai-model-form/client'
+import { AddModelForm, SavedModelList, SvgIcon, icons } from 'ai-model-form/client'
 import 'ai-model-form/dist/ai-model-form.css'
 
 // === Props（可改） ===
@@ -37,7 +37,7 @@ function onSave(model) {
   if (!listenSave.value) return
   events.value.unshift({ name: 'save', payload: model, at: now() })
   trim()
-  refreshSaved()
+  savedListRef.value?.refresh({ autoTest: false })
 }
 function onCancel() {
   if (!listenCancel.value) return
@@ -60,23 +60,12 @@ const events = ref([])
 function now() { return new Date().toLocaleTimeString() }
 function trim() { if (events.value.length > 20) events.value.pop() }
 
-// === Saved models ===
-const savedModels = ref([])
-async function refreshSaved() {
-  try {
-    const res = await fetch(`${apiBase.value}/models/saved`)
-    const data = await res.json()
-    savedModels.value = data.models || []
-  } catch (e) {
-    events.value.unshift({ name: 'fetch-saved-error', payload: { message: e.message }, at: now() })
-    trim()
-  }
+// === SavedModelList ===
+const savedListRef = ref(null)
+function logListEvent(name, payload) {
+  events.value.unshift({ name, payload, at: now() })
+  trim()
 }
-async function deleteSaved(id) {
-  await fetch(`${apiBase.value}/models/${id}`, { method: 'DELETE' })
-  refreshSaved()
-}
-onMounted(refreshSaved)
 
 // === Icon preview ===
 const iconNames = Object.keys(icons)
@@ -166,21 +155,15 @@ const iconNames = Object.keys(icons)
     </section>
 
     <section class="panel">
-      <h2>
-        已保存的模型
-        <button class="mini" @click="refreshSaved">刷新</button>
-      </h2>
-      <p v-if="!savedModels.length" class="empty">暂无</p>
-      <ul v-else>
-        <li v-for="m in savedModels" :key="m.id">
-          <div class="row top">
-            <strong>{{ m.displayName || m.modelName }}</strong>
-            <code>{{ m.modelName }}</code>
-            <button class="mini danger" @click="deleteSaved(m.id)">删除</button>
-          </div>
-          <span class="endpoint">{{ m.endpoint }}</span>
-        </li>
-      </ul>
+      <SavedModelList
+        ref="savedListRef"
+        :api-base="apiBase"
+        :theme="theme"
+        :locale="locale"
+        @save="(m) => logListEvent('saved-list:save', m)"
+        @delete="(e) => logListEvent('saved-list:delete', e)"
+        @set-default="(e) => logListEvent('saved-list:set-default', e)"
+      />
     </section>
 
     <section class="panel">

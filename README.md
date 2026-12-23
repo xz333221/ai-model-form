@@ -9,6 +9,7 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 ## Features
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
+- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, and a changeable default model
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
 - Test API connection before saving
@@ -60,7 +61,7 @@ npm install ai-model-form
 
 ```vue
 <script setup>
-import { AddModelForm } from 'ai-model-form/client'
+import { AddModelForm, SavedModelList } from 'ai-model-form/client'
 import 'ai-model-form/dist/ai-model-form.css'
 
 function onSave(model) {
@@ -69,7 +70,11 @@ function onSave(model) {
 </script>
 
 <template>
+  <!-- Standalone form -->
   <AddModelForm api-base="/api/ai-model" @save="onSave" @cancel="() => {}" />
+
+  <!-- Saved model list with built-in add / edit / delete / connectivity test / default -->
+  <SavedModelList api-base="/api/ai-model" theme="dark" />
 </template>
 ```
 
@@ -88,7 +93,9 @@ app.use('/api', createAiModelMiddleware())
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `api-base` | `string` | `/api/ai-model` | Base path for backend API |
-| `initial` | `object` | `null` | Pre-fill values for editing |
+| `initial` | `object` | `null` | Pre-fill values for editing. When `initial.id` is present, saving updates that model (`PUT`) and a blank API Key keeps the stored key |
+| `theme` | `'dark' \| 'light'` | `'dark'` | Theme |
+| `locale` | `'zh-CN' \| 'en-US'` | `'zh-CN'` | UI language |
 
 ### `<AddModelForm>` Events
 
@@ -99,16 +106,42 @@ app.use('/api', createAiModelMiddleware())
 | `test-success` | `{ ok, message, status }` | API test passed |
 | `test-fail` | `{ ok, message }` | API test failed |
 
+### `<SavedModelList>` Props
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `api-base` | `string` | `/api/ai-model` | Base path for backend API |
+| `theme` | `'dark' \| 'light'` | `'dark'` | Theme |
+| `locale` | `'zh-CN' \| 'en-US'` | `'zh-CN'` | UI language |
+| `auto-test` | `boolean` | `true` | Automatically test connectivity after loading / saving |
+
+### `<SavedModelList>` Events
+
+| Event | Payload | Description |
+|-------|---------|-------------|
+| `save` | `{ endpoint, modelName, displayName, apiKey, id, isEdit }` | Model created or updated |
+| `delete` | `{ id }` | Model deleted |
+| `set-default` | `{ id, model }` | Default model changed |
+| `test-success` | `{ id, ok, message, status }` | Saved model connectivity test passed |
+| `test-fail` | `{ id, ok, message }` | Saved model connectivity test failed |
+
+The component also exposes `refresh()` and `testAll()` via template ref.
+
 ### Backend Middleware Routes
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/ai-model/providers` | List built-in provider presets |
 | `GET` | `/ai-model/models?endpoint=` | Fetch model list from an endpoint |
-| `POST` | `/ai-model/test` | Test an API connection |
-| `POST` | `/ai-model/models` | Save a model config |
-| `GET` | `/ai-model/models/saved` | List saved model configs |
-| `DELETE` | `/ai-model/models/:id` | Delete a saved model config |
+| `POST` | `/ai-model/test` | Test an API connection (pass `id` to reuse the saved model's key) |
+| `POST` | `/ai-model/models` | Save a model config (first saved model becomes default) |
+| `PUT` | `/ai-model/models/:id` | Update a saved model config (blank `apiKey` keeps the stored key) |
+| `POST` | `/ai-model/models/:id/default` | Set a saved model as the default |
+| `POST` | `/ai-model/models/:id/test` | Test connectivity of a saved model using its stored key |
+| `GET` | `/ai-model/models/saved` | List saved model configs (API keys are masked, never returned in plain text) |
+| `DELETE` | `/ai-model/models/:id` | Delete a saved model config (promotes the first remaining model if the default was deleted) |
+
+> Saved models are kept in memory by default — swap the `savedModels` Map for a database in production.
 
 ## License
 

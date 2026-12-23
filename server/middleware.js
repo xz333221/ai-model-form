@@ -567,6 +567,111 @@ async function fetchLiveModels(ep, apiKey, timeoutMs) {
 const savedModels = new Map();
 let nextId = 1;
 
+/** Mask an API key before it leaves the server: keep first 6 + last 4 chars. */
+function maskApiKey(apiKey) {
+  if (!apiKey) return '';
+  if (apiKey.length <= 10) return '****';
+  return `${apiKey.slice(0, 6)}****${apiKey.slice(-4)}`;
+}
+
+/** Public view of a saved model — never exposes the raw API key. */
+function publicModel(record) {
+  const { apiKey, ...rest } = record;
+  return rest;
+}
+
+// ============================================================
+// Connection probe — shared by POST /ai-model/test and
+// POST /ai-model/models/:id/test (saved model re-test)
+// ============================================================
+
+async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
+  const ep = endpoint.replace(/\/$/, '');
+
+  // OpenCode Go exposes three protocol families behind one base URL — pick the
+  // path / auth / body that matches the selected model. Command Code does the
+  // same with two families: claude-* on /messages, everything else on /chat/completions.
+  const isCommandCode = ep === COMMAND_CODE_URL;
+  const family = ep === OPENCODE_GO_URL ? OPENCODE_GO_ROUTE[modelName.trim()]
+    : isCommandCode ? commandCodeFamily(modelName)
+    : null;
+
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+
+    let url, headers, payload;
+    if (family) {
+      url = `${ep}/${family === 'chat' ? 'chat/completions' : family}`;
+      headers = isCommandCode ? commandCodeHeaders(apiKey) : openCodeGoHeaders(apiKey, family);
+      payload = family === 'messages'
+        ? { model: modelName, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
+        : family === 'responses'
+          ? { model: modelName, input: 'hi', max_output_tokens: 16 }
+          : { model: modelName, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, stream: false };
+    } else {
+      url = `${ep}/chat/completions`;
+      headers = {
+        'Authorization': apiKey ? `Bearer ${apiKey}` : '',
+        'Content-Type': 'application/json',
+      };
+      payload = {
+        model: modelName,
+        messages: [{ role: 'user', content: 'hi' }],
+        max_tokens: 1,
+        stream: false,
+      };
+    }
+
+    const fetchRes = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: ac.signal,
+    });
+    clearTimeout(timer);
+    if (fetchRes.ok)
+      return { ok: true, message: '连接成功', status: fetchRes.status };
+    // 400 有两种含义，必须看错误码区分：
+    //   「探活参数被拒」(如 o 系/Gemini 嫌 max_tokens 太小) → 模型和 Key 都是好的，算成功
+    //   「模型不可用」(模型名不存在 / 走错了协议族)     → 必须报失败，否则打错模型名也会显示连接成功
+    if (fetchRes.status === 400) {
+      const err = await readErrorBody(fetchRes);
+      const blob = `${err?.code || ''} ${err?.message || ''}`;
+      if (/unsupported[_\s-]?model|must be called via|is not supported on this endpoint/i.test(blob))
+        return { ok: false, message: `模型 "${modelName}" 在该接口不可用 (400)${err?.message ? '：' + err.message : ''}` };
+      // 限流 / 配额类 400 不是"探活参数太小被拒"，不能算连接成功，
+      // 否则套餐额度用尽时界面会显示绿色的"连接成功"。
+      if (/rate.?limit|quota|throttl|too many|overload|busy|concurrenc/i.test(blob))
+        return { ok: false, message: `接口限流或额度不足 (400)${err?.message ? '：' + err.message : ''}` };
+      return { ok: true, message: '连接成功', status: 400 };
+    }
+    if (fetchRes.status === 401) {
+      if (ARK_PLAN_URLS.has(ep))
+        return { ok: false, message: `API Key 无效或与套餐不匹配 (401)：${arkPlanLabel(ep)} 需要该套餐下发的 Key` };
+      return { ok: false, message: 'API Key 无效或未授权 (401)' };
+    }
+    if (fetchRes.status === 403) {
+      const hint = (await readErrorBody(fetchRes))?.message || '';
+      if (/doesn't include API access/i.test(hint))
+        return { ok: false, message: '当前套餐不含 API 访问权限：Command Code 的 Go 套餐需升级到 GOAT / Pro / Max / Provider 才能调用 API' };
+      return { ok: false, message: `无访问权限 (403)${hint ? '：' + hint : ''}` };
+    }
+    if (fetchRes.status === 404) {
+      if (ARK_PLAN_URLS.has(ep))
+        return { ok: false, message: arkPlanNotFoundMessage(ep, modelName, await readErrorBody(fetchRes)) };
+      return { ok: false, message: `模型 "${modelName}" 不存在 (404)` };
+    }
+    if (fetchRes.status === 410 && endpoint.includes('nvidia.com'))
+      return { ok: false, message: 'NVIDIA 账号缺少 Public API Endpoints 权限 (410)，请在 build.nvidia.com 申请开通后再试' };
+    return { ok: false, message: `服务器返回错误: ${fetchRes.status}` };
+  } catch (err) {
+    if (err.name === 'AbortError')
+      return { ok: false, message: `连接超时 (>${timeoutMs / 1000}s)` };
+    return { ok: false, message: `连接失败: ${err.message}` };
+  }
+}
+
 // ============================================================
 // Middleware factory
 // ============================================================
@@ -653,7 +758,8 @@ export function createAiModelMiddleware(options = {}) {
   });
 
   router.post('/ai-model/test', async (req, res) => {
-    const { endpoint, modelName, apiKey } = req.body || {};
+    const { endpoint, modelName, id } = req.body || {};
+    let { apiKey } = req.body || {};
     if (!endpoint || !modelName)
       return res.status(400).json({ ok: false, message: '缺少必填参数: endpoint 或 modelName' });
 
@@ -664,90 +770,14 @@ export function createAiModelMiddleware(options = {}) {
     if (!['http:', 'https:'].includes(parsedUrl.protocol))
       return res.status(400).json({ ok: false, message: '接口地址只支持 http/https' });
 
-    const ep = endpoint.replace(/\/$/, '');
-
-    // OpenCode Go exposes three protocol families behind one base URL — pick the
-    // path / auth / body that matches the selected model. Command Code does the
-    // same with two families: claude-* on /messages, everything else on /chat/completions.
-    const isCommandCode = ep === COMMAND_CODE_URL;
-    const family = ep === OPENCODE_GO_URL ? OPENCODE_GO_ROUTE[modelName.trim()]
-      : isCommandCode ? commandCodeFamily(modelName)
-      : null;
-
-    try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), testTimeoutMs);
-
-      let url, headers, payload;
-      if (family) {
-        url = `${ep}/${family === 'chat' ? 'chat/completions' : family}`;
-        headers = isCommandCode ? commandCodeHeaders(apiKey) : openCodeGoHeaders(apiKey, family);
-        payload = family === 'messages'
-          ? { model: modelName, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }
-          : family === 'responses'
-            ? { model: modelName, input: 'hi', max_output_tokens: 16 }
-            : { model: modelName, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, stream: false };
-      } else {
-        url = `${ep}/chat/completions`;
-        headers = {
-          'Authorization': apiKey ? `Bearer ${apiKey}` : '',
-          'Content-Type': 'application/json',
-        };
-        payload = {
-          model: modelName,
-          messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
-          stream: false,
-        };
-      }
-
-      const fetchRes = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: ac.signal,
-      });
-      clearTimeout(timer);
-      if (fetchRes.ok)
-        return res.json({ ok: true, message: '连接成功', status: fetchRes.status });
-      // 400 有两种含义，必须看错误码区分：
-      //   「探活参数被拒」(如 o 系/Gemini 嫌 max_tokens 太小) → 模型和 Key 都是好的，算成功
-      //   「模型不可用」(模型名不存在 / 走错了协议族)     → 必须报失败，否则打错模型名也会显示连接成功
-      if (fetchRes.status === 400) {
-        const err = await readErrorBody(fetchRes);
-        const blob = `${err?.code || ''} ${err?.message || ''}`;
-        if (/unsupported[_\s-]?model|must be called via|is not supported on this endpoint/i.test(blob))
-          return res.json({ ok: false, message: `模型 "${modelName}" 在该接口不可用 (400)${err?.message ? '：' + err.message : ''}` });
-        // 限流 / 配额类 400 不是"探活参数太小被拒"，不能算连接成功，
-        // 否则套餐额度用尽时界面会显示绿色的"连接成功"。
-        if (/rate.?limit|quota|throttl|too many|overload|busy|concurrenc/i.test(blob))
-          return res.json({ ok: false, message: `接口限流或额度不足 (400)${err?.message ? '：' + err.message : ''}` });
-        return res.json({ ok: true, message: '连接成功', status: 400 });
-      }
-      if (fetchRes.status === 401) {
-        if (ARK_PLAN_URLS.has(ep))
-          return res.json({ ok: false, message: `API Key 无效或与套餐不匹配 (401)：${arkPlanLabel(ep)} 需要该套餐下发的 Key` });
-        return res.json({ ok: false, message: 'API Key 无效或未授权 (401)' });
-      }
-      if (fetchRes.status === 403) {
-        const hint = (await readErrorBody(fetchRes))?.message || '';
-        if (/doesn't include API access/i.test(hint))
-          return res.json({ ok: false, message: '当前套餐不含 API 访问权限：Command Code 的 Go 套餐需升级到 GOAT / Pro / Max / Provider 才能调用 API' });
-        return res.json({ ok: false, message: `无访问权限 (403)${hint ? '：' + hint : ''}` });
-      }
-      if (fetchRes.status === 404) {
-        if (ARK_PLAN_URLS.has(ep))
-          return res.json({ ok: false, message: arkPlanNotFoundMessage(ep, modelName, await readErrorBody(fetchRes)) });
-        return res.json({ ok: false, message: `模型 "${modelName}" 不存在 (404)` });
-      }
-      if (fetchRes.status === 410 && endpoint.includes('nvidia.com'))
-        return res.json({ ok: false, message: 'NVIDIA 账号缺少 Public API Endpoints 权限 (410)，请在 build.nvidia.com 申请开通后再试' });
-      return res.json({ ok: false, message: `服务器返回错误: ${fetchRes.status}` });
-    } catch (err) {
-      if (err.name === 'AbortError')
-        return res.json({ ok: false, message: `连接超时 (>${testTimeoutMs / 1000}s)` });
-      return res.json({ ok: false, message: `连接失败: ${err.message}` });
+    // 编辑已有模型时允许不带明文 Key：按 id 取服务端保存的那把
+    if (!apiKey && id != null) {
+      const saved = savedModels.get(parseInt(id, 10));
+      if (saved) apiKey = saved.apiKey;
     }
+
+    const result = await testModelConnection({ endpoint, modelName, apiKey, timeoutMs: testTimeoutMs });
+    res.json(result);
   });
 
   router.post('/ai-model/models', (req, res) => {
@@ -761,26 +791,95 @@ export function createAiModelMiddleware(options = {}) {
       return res.status(400).json({ message: '接口地址格式不正确' });
     }
     const id = nextId++;
-    savedModels.set(id, {
+    const now = new Date().toISOString();
+    const record = {
       id,
       endpoint: endpoint.trim(),
       modelName: modelName.trim(),
       displayName: (displayName || modelName).trim(),
-      apiKeyMasked: apiKey ? `${apiKey.slice(0, 6)}****${apiKey.slice(-4)}` : '',
-      createdAt: new Date().toISOString(),
+      apiKey: apiKey || '',
+      apiKeyMasked: maskApiKey(apiKey || ''),
+      // 第一个保存的模型自动成为默认模型
+      isDefault: savedModels.size === 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    savedModels.set(id, record);
+    res.status(201).json({ id, message: '保存成功', model: publicModel(record) });
+  });
+
+  router.put('/ai-model/models/:id', (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const record = savedModels.get(id);
+    if (!record) return res.status(404).json({ message: '模型不存在' });
+
+    const { endpoint, modelName, displayName, apiKey } = req.body || {};
+    if (endpoint !== undefined) {
+      if (!endpoint || typeof endpoint !== 'string')
+        return res.status(400).json({ message: '缺少必填参数: endpoint' });
+      try {
+        const u = new URL(endpoint);
+        if (!['http:', 'https:'].includes(u.protocol)) throw new Error();
+      } catch {
+        return res.status(400).json({ message: '接口地址格式不正确' });
+      }
+      record.endpoint = endpoint.trim();
+    }
+    if (modelName !== undefined) {
+      if (!modelName || typeof modelName !== 'string')
+        return res.status(400).json({ message: '缺少必填参数: modelName' });
+      record.modelName = modelName.trim();
+    }
+    if (displayName !== undefined)
+      record.displayName = (displayName || record.modelName).trim();
+    // 编辑时 API Key 留空表示保持原 Key 不变
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      record.apiKey = apiKey;
+      record.apiKeyMasked = maskApiKey(apiKey);
+    }
+    record.updatedAt = new Date().toISOString();
+    res.json({ id, message: '更新成功', model: publicModel(record) });
+  });
+
+  router.post('/ai-model/models/:id/default', (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!savedModels.has(id)) return res.status(404).json({ message: '模型不存在' });
+    for (const record of savedModels.values()) record.isDefault = record.id === id;
+    res.json({ id, message: '已设为默认模型' });
+  });
+
+  router.post('/ai-model/models/:id/test', async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const record = savedModels.get(id);
+    if (!record) return res.status(404).json({ ok: false, message: '模型不存在' });
+    const result = await testModelConnection({
+      endpoint: record.endpoint,
+      modelName: record.modelName,
+      apiKey: record.apiKey,
+      timeoutMs: testTimeoutMs,
     });
-    res.status(201).json({ id, message: '保存成功' });
+    res.json({ id, ...result });
   });
 
   router.get('/ai-model/models/saved', (_req, res) => {
-    res.json({ models: Array.from(savedModels.values()) });
+    res.json({ models: Array.from(savedModels.values()).map(publicModel) });
   });
 
   router.delete('/ai-model/models/:id', (req, res) => {
     const id = parseInt(req.params.id, 10);
-    if (!savedModels.has(id)) return res.status(404).json({ message: '模型不存在' });
+    const record = savedModels.get(id);
+    if (!record) return res.status(404).json({ message: '模型不存在' });
     savedModels.delete(id);
-    res.json({ message: '删除成功' });
+    // 删除的是默认模型时，把剩余的第一个模型提升为默认，保证列表里始终有默认项
+    let defaultId = null;
+    if (record.isDefault) {
+      const next = savedModels.values().next().value;
+      if (next) {
+        next.isDefault = true;
+        defaultId = next.id;
+      }
+    }
+    res.json({ message: '删除成功', defaultId });
   });
 
   return router;

@@ -4,6 +4,7 @@ export default {
   endpointPlaceholder: '选择或输入接口地址',
   apiKey: 'API Key',
   apiKeyPlaceholder: '输入 API Key',
+  apiKeyEditPlaceholder: '留空则保持原 Key 不变',
   model: '模型',
   modelPlaceholder: '选择或输入模型',
   displayName: '显示名称',
@@ -28,6 +29,34 @@ export default {
 
   // Actions
   cancel: '取消',
+
+  // Saved model list
+  saved: {
+    title: '已保存的模型',
+    add: '添加模型',
+    addTitle: '添加模型',
+    editTitle: '编辑模型',
+    close: '关闭',
+    loading: '加载中…',
+    empty: '暂未配置模型',
+    emptyHint: '点击「添加模型」配置第一个 AI 模型接口',
+    refresh: '刷新',
+    testAll: '全部检测',
+    testingAll: '检测中…',
+    default: '默认',
+    setDefault: '设为默认',
+    edit: '编辑',
+    delete: '删除',
+    confirmDelete: '确认删除',
+    test: '测试连接',
+    testing: '检测中',
+    connected: '已连通',
+    failed: '未连通',
+    untested: '未检测',
+    loadFailed: '加载失败',
+    updateFailed: '操作失败',
+    loadFailedHint: '无法连接到后端接口，请确认已挂载 ai-model-form 服务端中间件',
+  },
 
   // Providers — 25 built-in
   provider: {

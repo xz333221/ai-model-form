@@ -21,52 +21,18 @@
 
     <main class="main">
       <div class="hero">
-        <h1 class="hero-title">添加 AI 模型</h1>
+        <h1 class="hero-title">AI 模型配置</h1>
         <p class="hero-desc">
-          配置 OpenAI 兼容接口、模型名称及 API Key，支持 OpenAI、DeepSeek、MiniMax 等主流服务商。
+          配置并管理 OpenAI 兼容接口的模型，支持增删改查、连通性检测与默认模型设置。
         </p>
       </div>
 
       <div class="card">
-        <div class="card-header">
-          <SvgIcon name="settings" :size="16" color="var(--text-dim)" />
-          <span>添加模型</span>
-        </div>
         <div class="card-body">
-          <AddModelForm
+          <SavedModelList
             api-base="/api/ai-model"
             :theme="isDark ? 'dark' : 'light'"
-            @save="onSave"
-            @cancel="onCancel"
-            @test-success="onTestSuccess"
-            @test-fail="onTestFail"
           />
-        </div>
-      </div>
-
-      <!-- Saved Models -->
-      <div v-if="savedModels.length" class="section">
-        <h2 class="section-title">
-          <SvgIcon name="list" :size="15" color="var(--text-dim)" />
-          已保存的模型 ({{ savedModels.length }})
-        </h2>
-        <div class="model-list">
-          <div v-for="m in savedModels" :key="m.id" class="model-item">
-            <div class="model-icon">
-              <SvgIcon name="zap" :size="16" color="var(--primary)" />
-            </div>
-            <div class="model-info">
-              <div class="model-name">{{ m.displayName || m.modelName }}</div>
-              <div class="model-meta">
-                <span>{{ m.modelName }}</span>
-                <span class="dot"></span>
-                <span>{{ m.endpoint }}</span>
-              </div>
-            </div>
-            <button class="btn-icon-sm" title="删除" @click="removeModel(m.id)">
-              <SvgIcon name="trash" :size="14" color="var(--text-muted)" />
-            </button>
-          </div>
         </div>
       </div>
     </main>
@@ -75,7 +41,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue';
-import AddModelForm from './components/AddModelForm.vue';
+import SavedModelList from './components/SavedModelList.vue';
 import SvgIcon from './icons/SvgIcon.vue';
 
 // ===== Theme =====
@@ -96,29 +62,6 @@ onMounted(() => {
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   applyTheme(saved ? saved === 'dark' : prefersDark);
 });
-
-// ===== Models =====
-const savedModels = ref([]);
-
-function onSave(model) {
-  savedModels.value.unshift({ ...model, id: model.id ?? Date.now() });
-}
-
-function onCancel() {
-  // In a real app, close the modal or navigate away
-}
-
-function onTestSuccess(data) {
-  console.log('[test-success]', data);
-}
-
-function onTestFail(data) {
-  console.log('[test-fail]', data);
-}
-
-function removeModel(id) {
-  savedModels.value = savedModels.value.filter(m => m.id !== id);
-}
 </script>
 
 <style scoped>
@@ -146,7 +89,7 @@ function removeModel(id) {
 }
 
 .header-inner {
-  max-width: 860px;
+  max-width: 720px;
   margin: 0 auto;
   padding: 0 24px;
   height: 56px;
@@ -223,7 +166,7 @@ function removeModel(id) {
 /* ===== Main ===== */
 .main {
   flex: 1;
-  max-width: 560px;
+  max-width: 720px;
   margin: 0 auto;
   padding: 48px 24px 80px;
   width: 100%;
@@ -231,7 +174,7 @@ function removeModel(id) {
 
 /* ===== Hero ===== */
 .hero {
-  margin-bottom: 32px;
+  margin-bottom: 28px;
 }
 
 .hero-title {
@@ -257,116 +200,7 @@ function removeModel(id) {
   overflow: hidden;
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  background: rgba(255, 255, 255, .02);
-}
-
 .card-body {
-  padding: 24px 20px;
-}
-
-/* ===== Section ===== */
-.section {
-  margin-top: 32px;
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-dim);
-  margin-bottom: 12px;
-  text-transform: uppercase;
-  letter-spacing: .5px;
-}
-
-/* ===== Model List ===== */
-.model-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.model-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  transition: border-color var(--t);
-}
-
-.model-item:hover {
-  border-color: var(--border-focus);
-}
-
-.model-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--primary-dim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.model-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.model-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.model-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.dot {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.btn-icon-sm {
-  background: none;
-  border: none;
-  padding: 6px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  border-radius: 6px;
-  transition: background var(--t), color var(--t);
-}
-
-.btn-icon-sm:hover {
-  background: var(--error-dim);
-  color: var(--error);
+  padding: 20px;
 }
 </style>
