@@ -39,12 +39,40 @@
           <SvgIcon :name="loading ? 'loader' : 'refresh'" :size="13" color="currentColor" :class="{ spin: loading }" />
           {{ t('saved.refresh') }}
         </button>
+        <button
+          type="button"
+          class="btn btn-outline btn-sm btn-icon"
+          :title="t('saved.import')"
+          :aria-label="t('saved.import')"
+          :disabled="importing"
+          @click="triggerImport"
+        >
+          <SvgIcon :name="importing ? 'loader' : 'upload'" :size="13" color="currentColor" :class="{ spin: importing }" />
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline btn-sm btn-icon"
+          :title="t('saved.export')"
+          :aria-label="t('saved.export')"
+          :disabled="exporting || !models.length"
+          @click="exportModels"
+        >
+          <SvgIcon :name="exporting ? 'loader' : 'download'" :size="13" color="currentColor" :class="{ spin: exporting }" />
+        </button>
         <button type="button" class="btn btn-primary btn-sm" @click="openAdd">
           <SvgIcon name="plus" :size="13" color="currentColor" />
           {{ t('saved.add') }}
         </button>
       </div>
     </div>
+
+    <input
+      ref="fileInputRef"
+      type="file"
+      accept=".json,application/json"
+      class="file-input"
+      @change="onImportFile"
+    />
 
     <!-- Error banner -->
     <Transition name="banner">
@@ -284,7 +312,7 @@ const props = defineProps({
   checkInterval: { type: Number, default: 60000 },
 });
 
-const emit = defineEmits(['save', 'delete', 'copy', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
+const emit = defineEmits(['save', 'delete', 'copy', 'import', 'export', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
 
 const localeRef = computed(() => resolveLocale(props.locale));
 const { t } = useI18n(localeRef);
@@ -300,6 +328,9 @@ const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fa
 const logoIdx = ref({}); // id -> index into the CDN mirror list
 const busyId = ref(null);
 const copyingId = ref(null);
+const exporting = ref(false);
+const importing = ref(false);
+const fileInputRef = ref(null);
 const confirmId = ref(null);
 let confirmTimer = null;
 const autoSelect = ref(false);
@@ -478,6 +509,87 @@ async function copyModel(m) {
     errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
   } finally {
     copyingId.value = null;
+  }
+}
+
+// ===== Import / export =====
+async function exportModels() {
+  if (exporting.value || !models.value.length) return;
+  exporting.value = true;
+  errorMsg.value = '';
+  errorHint.value = '';
+  try {
+    const res = await fetch(`${props.apiBase}/models/export`, { cache: 'no-store' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    a.href = url;
+    a.download = `ai-model-form-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    emit('export', { count: Array.isArray(data.models) ? data.models.length : models.value.length });
+  } catch (e) {
+    errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
+  } finally {
+    exporting.value = false;
+  }
+}
+
+function triggerImport() {
+  if (importing.value) return;
+  fileInputRef.value?.click();
+}
+
+async function onImportFile(e) {
+  const input = e.target;
+  const file = input.files && input.files[0];
+  // 允许连续选择同一个文件
+  input.value = '';
+  if (!file) return;
+  importing.value = true;
+  errorMsg.value = '';
+  errorHint.value = '';
+  const beforeIds = new Set(models.value.map(m => m.id));
+  try {
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      throw new Error(t('saved.importInvalidJson'));
+    }
+    const list = Array.isArray(parsed) ? parsed : parsed?.models;
+    if (!Array.isArray(list)) throw new Error(t('saved.importInvalidFormat'));
+
+    const res = await fetch(`${props.apiBase}/models/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: list }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+
+    await refresh({ autoTest: false });
+    const importedCount = data.imported ?? 0;
+    emit('import', { imported: importedCount, skipped: data.skipped ?? 0 });
+    if (!importedCount) {
+      errorMsg.value = t('saved.importNothing');
+    } else if (props.autoTest) {
+      models.value
+        .filter(m => !beforeIds.has(m.id))
+        .forEach(m => testModel(m.id));
+    }
+  } catch (err) {
+    errorMsg.value = `${t('saved.importFailed')}: ${err.message}`;
+  } finally {
+    importing.value = false;
   }
 }
 
@@ -795,6 +907,16 @@ defineExpose({ refresh, testAll });
 .btn-sm {
   height: 30px;
   padding: 0 10px;
+}
+
+.btn-icon {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.file-input {
+  display: none;
 }
 
 .btn:disabled {

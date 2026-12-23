@@ -10,7 +10,7 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
 - "Save & Use" button when adding: saves the model and sets it as the default in one click
-- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, a changeable default model, one-click config duplication, and auto-select of an available model (add/edit open in a modal)
+- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, a changeable default model, one-click config duplication, JSON import/export, and auto-select of an available model (add/edit open in a modal)
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
 - Test API connection before saving
@@ -124,6 +124,8 @@ app.use('/api', createAiModelMiddleware())
 | `save` | `{ endpoint, modelName, displayName, apiKey, id, isEdit }` | Model created or updated |
 | `delete` | `{ id }` | Model deleted |
 | `copy` | `{ fromId, id, model }` | Model config duplicated as a new saved model |
+| `import` | `{ imported, skipped }` | Configs imported from a JSON file |
+| `export` | `{ count }` | Configs exported to a downloaded JSON file |
 | `set-default` | `{ id, model, auto? }` | Default model changed. `auto: true` when switched by the auto-select switch |
 | `auto-switch` | `{ from, to }` | Auto-select switch moved the default from an unreachable model to an available one |
 | `test-success` | `{ id, ok, message, status }` | Saved model connectivity test passed |
@@ -146,6 +148,8 @@ The component also exposes `refresh()` and `testAll()` via template ref.
 | `POST` | `/ai-model/models/:id/copy` | Duplicate a saved model config (copies the stored key, new entry is not default) |
 | `POST` | `/ai-model/models/:id/test` | Test connectivity of a saved model using its stored key |
 | `GET` | `/ai-model/models/saved` | List saved model configs (API keys are masked, never returned in plain text) |
+| `GET` | `/ai-model/models/export` | Export all configs as JSON — **includes plaintext API keys** (for backup / migration) |
+| `POST` | `/ai-model/models/import` | Import configs (`{ models: [...] }` or an array), deduplicated by endpoint + model + apiKey; an item marked `isDefault` becomes the default |
 | `DELETE` | `/ai-model/models/:id` | Delete a saved model config (promotes the first remaining model if the default was deleted) |
 
 > Saved models are kept in memory by default — swap the `savedModels` Map for a database in production.

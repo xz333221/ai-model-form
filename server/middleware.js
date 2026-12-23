@@ -888,6 +888,86 @@ export function createAiModelMiddleware(options = {}) {
     res.json({ models: Array.from(savedModels.values()).map(publicModel) });
   });
 
+  // 导出：包含明文 API Key，用于备份/迁移；普通列表接口仍只返回脱敏 Key
+  router.get('/ai-model/models/export', (_req, res) => {
+    const models = Array.from(savedModels.values()).map(record => ({
+      endpoint: record.endpoint,
+      modelName: record.modelName,
+      displayName: record.displayName,
+      apiKey: record.apiKey || '',
+      isDefault: !!record.isDefault,
+    }));
+    res.json({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      models,
+    });
+  });
+
+  // 导入：合并到现有列表，按 endpoint + modelName + apiKey 去重；
+  // 导入文件里标记 isDefault 的模型会成为默认模型
+  router.post('/ai-model/models/import', (req, res) => {
+    const body = req.body;
+    const list = Array.isArray(body) ? body : (Array.isArray(body?.models) ? body.models : null);
+    if (!list) return res.status(400).json({ message: '导入数据格式不正确：缺少 models 数组' });
+
+    const seen = new Set(
+      Array.from(savedModels.values()).map(r => `${r.endpoint}\u0000${r.modelName}\u0000${r.apiKey}`)
+    );
+    let imported = 0;
+    let skipped = 0;
+    let madeDefault = false;
+    let defaultId = null;
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') { skipped++; continue; }
+      const endpoint = typeof item.endpoint === 'string' ? item.endpoint.trim() : '';
+      const modelName = typeof item.modelName === 'string' ? item.modelName.trim() : '';
+      if (!endpoint || !modelName) { skipped++; continue; }
+      try {
+        const u = new URL(endpoint);
+        if (!['http:', 'https:'].includes(u.protocol)) throw new Error();
+      } catch {
+        skipped++;
+        continue;
+      }
+      const apiKey = typeof item.apiKey === 'string' ? item.apiKey : '';
+      const dedupeKey = `${endpoint}\u0000${modelName}\u0000${apiKey}`;
+      if (seen.has(dedupeKey)) { skipped++; continue; }
+      seen.add(dedupeKey);
+
+      const id = nextId++;
+      const now = new Date().toISOString();
+      const record = {
+        id,
+        endpoint,
+        modelName,
+        displayName: (typeof item.displayName === 'string' && item.displayName.trim()) || modelName,
+        apiKey,
+        apiKeyMasked: maskApiKey(apiKey),
+        // 空库时第一条自动成为默认，随后若导入文件里标记了默认则覆盖
+        isDefault: savedModels.size === 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      savedModels.set(id, record);
+      imported++;
+      if (record.isDefault) defaultId = id;
+      if (item.isDefault === true && !madeDefault) {
+        for (const r of savedModels.values()) r.isDefault = r.id === id;
+        defaultId = id;
+        madeDefault = true;
+      }
+    }
+
+    res.json({
+      imported,
+      skipped,
+      defaultId,
+      models: Array.from(savedModels.values()).map(publicModel),
+    });
+  });
+
   router.delete('/ai-model/models/:id', (req, res) => {
     const id = parseInt(req.params.id, 10);
     const record = savedModels.get(id);
