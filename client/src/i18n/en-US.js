@@ -16,6 +16,8 @@ export default {
 
   // Async states
   loadingModels: 'Loading models…',
+  refreshModels: 'Refresh model list',
+  noModels: 'No models fetched — type one manually',
   testing: 'Testing…',
   test: 'Test',
   saving: 'Saving…',

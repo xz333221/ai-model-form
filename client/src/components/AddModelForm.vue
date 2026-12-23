@@ -129,6 +129,18 @@
             <SvgIcon name="close" :size="12" color="var(--text-dim)" />
           </button>
           <button
+            v-if="form.endpoint"
+            type="button"
+            class="combo-icon-btn"
+            :title="t('refreshModels')"
+            :aria-label="t('refreshModels')"
+            tabindex="-1"
+            :disabled="loadingModels"
+            @mousedown.prevent="refreshModels"
+          >
+            <SvgIcon name="refresh" :size="13" color="var(--text-dim)" :class="{ spin: loadingModels }" />
+          </button>
+          <button
             type="button"
             class="combo-arrow"
             tabindex="-1"
@@ -137,10 +149,16 @@
             <SvgIcon :name="modelOpen ? 'chevronUp' : 'chevronDown'" :size="14" color="var(--text-dim)" />
           </button>
         </div>
-        <div v-if="modelOpen && filteredModels.length" class="dropdown">
+        <div
+          v-if="modelOpen && (filteredModels.length || loadingModels || (form.endpoint && !fetchedModels.length))"
+          class="dropdown"
+        >
           <div v-if="loadingModels" class="dropdown-loading">
             <SvgIcon name="loader" :size="14" color="var(--text-dim)" class="spin" />
             <span>{{ t('loadingModels') }}</span>
+          </div>
+          <div v-else-if="!filteredModels.length" class="dropdown-loading">
+            <span>{{ t('noModels') }}</span>
           </div>
           <template v-else>
             <button
@@ -393,8 +411,20 @@ function onModelBlur() {
   setTimeout(() => { modelOpen.value = false; }, 150);
 }
 
+/** 手动刷新模型列表：重新拉取当前接口地址的模型并展开下拉框 */
+function refreshModels() {
+  const endpoint = form.value.endpoint.trim();
+  if (!endpoint || loadingModels.value) return;
+  modelQuery.value = '';
+  modelOpen.value = true;
+  fetchModelsForEndpoint(endpoint);
+}
+
+let modelsRequestId = 0;
+
 async function fetchModelsForEndpoint(endpoint) {
   if (!endpoint) return;
+  const reqId = ++modelsRequestId;
   loadingModels.value = true;
   try {
     const headers = {};
@@ -407,6 +437,8 @@ async function fetchModelsForEndpoint(endpoint) {
     );
     if (res.ok) {
       const data = await res.json();
+      // 连续切换接口地址/刷新时只认最后一次请求，避免旧响应覆盖新列表
+      if (reqId !== modelsRequestId) return;
       fetchedModels.value = (data.models || []).map(m =>
         typeof m === 'string' ? { id: m } : m
       );
@@ -414,7 +446,7 @@ async function fetchModelsForEndpoint(endpoint) {
   } catch {
     // network error — silently ignore, user can type manually
   } finally {
-    loadingModels.value = false;
+    if (reqId === modelsRequestId) loadingModels.value = false;
   }
 }
 
@@ -431,6 +463,9 @@ watch(() => props.initial, (val) => {
   endpointQuery.value = '';
   modelQuery.value = '';
   fetchedModels.value = [];
+  // 作废仍在途的模型列表请求，避免旧目标的响应回填到当前表单
+  modelsRequestId += 1;
+  loadingModels.value = false;
 });
 
 // Re-fetch model list when API Key is filled in (enables live model list)
@@ -698,6 +733,28 @@ watch(() => [form.value.endpoint, form.value.modelName, form.value.apiKey], () =
 
 .combo-clear:hover {
   color: var(--text);
+}
+
+.combo-icon-btn {
+  background: none;
+  border: none;
+  padding: 0 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  color: var(--text-dim);
+  transition: color var(--t), opacity var(--t);
+  flex-shrink: 0;
+}
+
+.combo-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.combo-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .text-input.has-two-right {

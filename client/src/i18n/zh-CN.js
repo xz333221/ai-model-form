@@ -16,6 +16,8 @@ export default {
 
   // Async states
   loadingModels: '加载模型列表…',
+  refreshModels: '刷新模型列表',
+  noModels: '未获取到模型，可手动输入',
   testing: '测试中…',
   test: '测试',
   saving: '保存中…',
