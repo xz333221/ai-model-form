@@ -10,7 +10,7 @@ Supports adding, testing, and managing AI model providers (OpenAI-compatible).
 
 - Add/edit AI model configurations (endpoint, model name, display name, API Key)
 - "Save & Use" button when adding: saves the model and sets it as the default in one click
-- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, and a changeable default model
+- `<SavedModelList>`: full CRUD list of saved models with provider logos, connectivity status, and a changeable default model (add/edit open in a modal)
 - Built-in provider presets (OpenAI, DeepSeek, MiniMax, Ollama, and more)
 - Auto-fetch model list from any OpenAI-compatible `/v1/models` endpoint
 - Test API connection before saving

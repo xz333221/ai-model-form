@@ -180,37 +180,55 @@
       </div>
     </TransitionGroup>
 
-    <!-- Add / Edit form -->
-    <Transition name="banner">
-      <div v-if="editingId !== undefined" ref="formPanelRef" class="form-panel">
-        <div class="form-panel-head">
-          <span class="form-panel-title">
-            <SvgIcon :name="editingId === null ? 'plus' : 'edit'" :size="14" color="var(--text-dim)" />
-            {{ editingId === null ? t('saved.addTitle') : t('saved.editTitle') }}
-          </span>
-          <button
-            type="button"
-            class="icon-btn"
-            :title="t('saved.close')"
-            :aria-label="t('saved.close')"
-            @click="closeForm"
+    <!-- Add / Edit modal -->
+    <Teleport to="body">
+      <Transition name="modal">
+        <div
+          v-if="editingId !== undefined"
+          class="modal-overlay"
+          :style="themeVars"
+          @mousedown.self="closeForm"
+        >
+          <div
+            ref="modalRef"
+            class="modal-card"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="modalTitle"
+            tabindex="-1"
           >
-            <SvgIcon name="close" :size="14" color="currentColor" />
-          </button>
+            <div class="modal-head">
+              <span class="modal-title">
+                <SvgIcon :name="editingId === null ? 'plus' : 'edit'" :size="15" color="var(--text-dim)" />
+                {{ modalTitle }}
+              </span>
+              <button
+                type="button"
+                class="icon-btn"
+                :title="t('saved.close')"
+                :aria-label="t('saved.close')"
+                @click="closeForm"
+              >
+                <SvgIcon name="close" :size="15" color="currentColor" />
+              </button>
+            </div>
+            <div class="modal-body">
+              <AddModelForm
+                :key="editingId ?? '__new__'"
+                :api-base="apiBase"
+                :initial="editingInitial"
+                :theme="theme"
+                :locale="locale"
+                @save="onFormSave"
+                @cancel="closeForm"
+                @test-success="emit('test-success', $event)"
+                @test-fail="emit('test-fail', $event)"
+              />
+            </div>
+          </div>
         </div>
-        <AddModelForm
-          :key="editingId ?? '__new__'"
-          :api-base="apiBase"
-          :initial="editingInitial"
-          :theme="theme"
-          :locale="locale"
-          @save="onFormSave"
-          @cancel="closeForm"
-          @test-success="emit('test-success', $event)"
-          @test-fail="emit('test-fail', $event)"
-        />
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -257,7 +275,10 @@ let confirmTimer = null;
 
 // undefined = hidden, null = adding, number = editing
 const editingId = ref(undefined);
-const formPanelRef = ref(null);
+const modalRef = ref(null);
+const modalTitle = computed(() =>
+  editingId.value === null ? t('saved.addTitle') : t('saved.editTitle')
+);
 
 const editingInitial = computed(() => {
   if (editingId.value === null || editingId.value === undefined) return null;
@@ -420,21 +441,19 @@ async function remove(id) {
   }
 }
 
-// ===== Add / edit form =====
-function scrollToForm() {
-  nextTick(() => {
-    formPanelRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-  });
+// ===== Add / edit modal =====
+function focusModal() {
+  nextTick(() => modalRef.value?.focus?.());
 }
 function openAdd() {
   confirmId.value = null;
   editingId.value = null;
-  scrollToForm();
+  focusModal();
 }
 function openEdit(m) {
   confirmId.value = null;
   editingId.value = m.id;
-  scrollToForm();
+  focusModal();
 }
 function closeForm() {
   editingId.value = undefined;
@@ -449,6 +468,29 @@ async function onFormSave(data) {
 }
 
 // ===== Lifecycle =====
+let prevBodyOverflow = '';
+let bodyLocked = false;
+
+function syncBodyScroll(open) {
+  if (typeof document === 'undefined' || open === bodyLocked) return;
+  if (open) {
+    prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  } else {
+    document.body.style.overflow = prevBodyOverflow;
+  }
+  bodyLocked = open;
+}
+
+function onKeydown(e) {
+  if (e.key === 'Escape' && editingId.value !== undefined) {
+    e.preventDefault();
+    closeForm();
+  }
+}
+
+watch(editingId, (val) => syncBodyScroll(val !== undefined));
+
 watch(() => props.apiBase, () => {
   models.value = [];
   statusMap.value = {};
@@ -462,8 +504,15 @@ watch(() => props.theme, () => {
   logoIdx.value = {};
 });
 
-onMounted(() => refresh());
-onBeforeUnmount(() => clearTimeout(confirmTimer));
+onMounted(() => {
+  refresh();
+  window.addEventListener('keydown', onKeydown);
+});
+onBeforeUnmount(() => {
+  clearTimeout(confirmTimer);
+  syncBodyScroll(false);
+  window.removeEventListener('keydown', onKeydown);
+});
 
 defineExpose({ refresh, testAll });
 </script>
@@ -886,31 +935,75 @@ defineExpose({ refresh, testAll });
   flex-shrink: 0;
 }
 
-/* ===== Add / edit form panel ===== */
-.form-panel {
+/* ===== Add / edit modal ===== */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, .62);
+  backdrop-filter: blur(3px);
+  overflow-y: auto;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 520px;
+  max-height: calc(100vh - 40px);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
+  outline: none;
 }
 
-.form-panel-head {
+.modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 12px 12px 12px 18px;
+  border-bottom: 1px solid var(--border);
 }
 
-.form-panel-title {
+.modal-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 7px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
+}
+
+.modal-body {
+  padding: 18px 20px 20px;
+  overflow-y: auto;
+}
+
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity 180ms ease;
+}
+
+.modal-enter-active .modal-card,
+.modal-leave-active .modal-card {
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+}
+
+.modal-enter-from .modal-card,
+.modal-leave-to .modal-card {
+  transform: translateY(8px) scale(.98);
+  opacity: 0;
 }
 
 /* ===== Transitions ===== */

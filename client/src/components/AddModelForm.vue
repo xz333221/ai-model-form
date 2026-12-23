@@ -20,7 +20,7 @@
             @blur="onEndpointBlur"
             @input="filterEndpoints"
             @keydown.enter.prevent="selectEndpointOption(filteredEndpoints[0])"
-            @keydown.escape="endpointOpen = false"
+            @keydown.escape.stop="endpointOpen = false"
             @keydown.tab="endpointOpen = false"
           />
           <button
@@ -116,7 +116,7 @@
             @blur="onModelBlur"
             @input="filterModels"
             @keydown.enter.prevent="selectModelOption(filteredModels[0])"
-            @keydown.escape="modelOpen = false"
+            @keydown.escape.stop="modelOpen = false"
             @keydown.tab="modelOpen = false"
           />
           <button
