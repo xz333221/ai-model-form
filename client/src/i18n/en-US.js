@@ -52,6 +52,8 @@ export default {
     default: 'Default',
     setDefault: 'Set as default',
     edit: 'Edit',
+    copy: 'Duplicate config',
+    copySuffix: 'copy',
     delete: 'Delete',
     confirmDelete: 'Confirm delete',
     test: 'Test connection',

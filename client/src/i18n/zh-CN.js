@@ -52,6 +52,8 @@ export default {
     default: '默认',
     setDefault: '设为默认',
     edit: '编辑',
+    copy: '复制配置',
+    copySuffix: '副本',
     delete: '删除',
     confirmDelete: '确认删除',
     test: '测试连接',

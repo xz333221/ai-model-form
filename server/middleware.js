@@ -848,6 +848,29 @@ export function createAiModelMiddleware(options = {}) {
     res.json({ id, message: '已设为默认模型' });
   });
 
+  router.post('/ai-model/models/:id/copy', (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const source = savedModels.get(id);
+    if (!source) return res.status(404).json({ message: '模型不存在' });
+    const bodyName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+    const newId = nextId++;
+    const now = new Date().toISOString();
+    const clone = {
+      id: newId,
+      endpoint: source.endpoint,
+      modelName: source.modelName,
+      displayName: bodyName || `${source.displayName} 副本`,
+      apiKey: source.apiKey,
+      apiKeyMasked: source.apiKeyMasked,
+      // 克隆出来的配置不抢占默认模型
+      isDefault: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    savedModels.set(newId, clone);
+    res.status(201).json({ id: newId, message: '复制成功', model: publicModel(clone) });
+  });
+
   router.post('/ai-model/models/:id/test', async (req, res) => {
     const id = parseInt(req.params.id, 10);
     const record = savedModels.get(id);

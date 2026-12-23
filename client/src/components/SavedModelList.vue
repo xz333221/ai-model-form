@@ -171,6 +171,21 @@
             <SvgIcon name="edit" :size="14" color="currentColor" />
           </button>
           <button
+            type="button"
+            class="icon-btn"
+            :title="t('saved.copy')"
+            :aria-label="t('saved.copy')"
+            :disabled="copyingId === m.id || busyId === m.id"
+            @click="copyModel(m)"
+          >
+            <SvgIcon
+              :name="copyingId === m.id ? 'loader' : 'copy'"
+              :size="14"
+              color="currentColor"
+              :class="{ spin: copyingId === m.id }"
+            />
+          </button>
+          <button
             v-if="confirmId === m.id"
             type="button"
             class="confirm-btn"
@@ -269,7 +284,7 @@ const props = defineProps({
   checkInterval: { type: Number, default: 60000 },
 });
 
-const emit = defineEmits(['save', 'delete', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
+const emit = defineEmits(['save', 'delete', 'copy', 'set-default', 'auto-switch', 'test-success', 'test-fail']);
 
 const localeRef = computed(() => resolveLocale(props.locale));
 const { t } = useI18n(localeRef);
@@ -284,6 +299,7 @@ const errorHint = ref('');
 const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fail', message }
 const logoIdx = ref({}); // id -> index into the CDN mirror list
 const busyId = ref(null);
+const copyingId = ref(null);
 const confirmId = ref(null);
 let confirmTimer = null;
 const autoSelect = ref(false);
@@ -428,6 +444,40 @@ async function setDefault(m) {
     errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
   } finally {
     busyId.value = null;
+  }
+}
+
+async function copyModel(m) {
+  if (copyingId.value != null || busyId.value != null) return;
+  copyingId.value = m.id;
+  errorMsg.value = '';
+  errorHint.value = '';
+  try {
+    const name = m.displayName || m.modelName;
+    const res = await fetch(`${props.apiBase}/models/${m.id}/copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: `${name} ${t('saved.copySuffix')}` }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const newId = data.id ?? data.model?.id;
+    const prevStatus = statusMap.value[m.id];
+    await refresh({ autoTest: false });
+    if (newId != null && prevStatus && prevStatus.state !== 'testing') {
+      // 克隆配置与原配置完全一致，直接沿用其连通状态，避免重复请求
+      setStatus(newId, prevStatus);
+    } else if (props.autoTest && newId != null) {
+      testModel(newId);
+    }
+    emit('copy', { fromId: m.id, id: newId, model: data.model || { id: newId } });
+  } catch (e) {
+    errorMsg.value = `${t('saved.updateFailed')}: ${e.message}`;
+  } finally {
+    copyingId.value = null;
   }
 }
 

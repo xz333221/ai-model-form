@@ -164,6 +164,7 @@ const iconNames = Object.keys(icons)
         @delete="(e) => logListEvent('saved-list:delete', e)"
         @set-default="(e) => logListEvent('saved-list:set-default', e)"
         @auto-switch="(e) => logListEvent('saved-list:auto-switch', e)"
+        @copy="(e) => logListEvent('saved-list:copy', e)"
       />
     </section>
 
