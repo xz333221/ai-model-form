@@ -1389,6 +1389,27 @@ export function createAiModelMiddleware(options = {}) {
     res.json({ models: Array.from(savedModels.values()).map(publicModel) });
   });
 
+  // 复用已保存供应商的凭据：按 endpoint 取回该供应商当前保存的 API Key。
+  // 普通列表接口只给脱敏 Key，添加同供应商的另一个模型时需要明文 Key 才能保存/测试；
+  // 同 endpoint 有多个 Key 时优先取默认模型那条，否则取最近保存的一条。
+  router.get('/ai-model/provider-credential', (req, res) => {
+    const endpoint = typeof req.query?.endpoint === 'string' ? req.query.endpoint.trim().replace(/\/+$/, '') : '';
+    if (!endpoint) return res.status(400).json({ message: 'Missing endpoint parameter' });
+    const matches = Array.from(savedModels.values()).filter(
+      (record) => typeof record.endpoint === 'string'
+        && record.endpoint.trim().replace(/\/+$/, '') === endpoint
+        && record.apiKey
+    );
+    if (!matches.length) return res.status(404).json({ message: 'No saved credential for this endpoint' });
+    const hit = matches.find((record) => record.isDefault) || matches[matches.length - 1];
+    res.json({
+      endpoint: hit.endpoint,
+      apiKey: hit.apiKey,
+      accessKeyId: hit.accessKeyId || '',
+      secretAccessKey: hit.secretAccessKey || '',
+    });
+  });
+
   // 导出：包含明文 API Key，用于备份/迁移；普通列表接口仍只返回脱敏 Key
   router.get('/ai-model/models/export', (_req, res) => {
     const models = Array.from(savedModels.values()).map(record => ({

@@ -1,5 +1,9 @@
 export default {
   // Field labels
+  savedProvider: 'Reuse Saved Provider',
+  savedProviderPlaceholder: 'Pick a previously added provider to auto-fill endpoint & key',
+  savedProviderFilled: 'Endpoint and API Key filled in',
+  savedProviderKeyFailed: 'Endpoint filled in — please enter the API Key manually',
   endpoint: 'Endpoint',
   endpointPlaceholder: 'Select or type an endpoint URL',
   apiKey: 'API Key',

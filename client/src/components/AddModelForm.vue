@@ -1,5 +1,64 @@
 <template>
   <div class="form-wrap" :style="themeVars">
+    <!-- Field: Reuse a saved provider (auto-fills endpoint + API Key) -->
+    <div v-if="!isEditMode && savedProviders.length" class="field">
+      <label class="field-label">{{ t('savedProvider') }}</label>
+      <div class="combobox" :class="{ open: providerOpen }">
+        <div class="combo-input-row">
+          <SvgIcon name="server" :size="15" color="var(--text-dim)" class="field-icon" />
+          <input
+            ref="providerInputRef"
+            v-model="providerQuery"
+            class="combo-input"
+            :placeholder="t('savedProviderPlaceholder')"
+            autocomplete="off"
+            @focus="providerOpen = true"
+            @blur="onProviderBlur"
+            @input="providerOpen = true"
+            @keydown.enter.prevent="selectSavedProvider(filteredSavedProviders[0])"
+            @keydown.escape.stop="providerOpen = false"
+            @keydown.tab="providerOpen = false"
+          />
+          <button
+            v-if="providerQuery"
+            type="button"
+            class="combo-clear"
+            tabindex="-1"
+            @mousedown.prevent="providerQuery = ''; providerOpen = false"
+          >
+            <SvgIcon name="close" :size="12" color="var(--text-dim)" />
+          </button>
+          <button type="button" class="combo-arrow" tabindex="-1" @mousedown.prevent="toggleProviderDropdown">
+            <SvgIcon :name="providerOpen ? 'chevronUp' : 'chevronDown'" :size="14" color="var(--text-dim)" />
+          </button>
+        </div>
+        <div v-if="providerOpen && filteredSavedProviders.length" class="dropdown">
+          <button
+            v-for="opt in filteredSavedProviders"
+            :key="opt.endpoint"
+            type="button"
+            class="dropdown-item has-logo"
+            :class="{ active: selectedSavedProvider?.endpoint === opt.endpoint }"
+            @mousedown.prevent="selectSavedProvider(opt)"
+          >
+            <img
+              v-if="opt.icon"
+              class="item-logo"
+              :src="logoUrl(opt.icon)"
+              :alt="opt.label"
+              width="16"
+              height="16"
+              @error="onLogoError($event, opt.icon)"
+            />
+            <span class="item-label">{{ opt.label }}</span>
+            <span class="item-url">{{ opt.endpoint }}</span>
+            <SvgIcon v-if="selectedSavedProvider?.endpoint === opt.endpoint" name="check" :size="13" color="var(--primary)" class="item-check" />
+          </button>
+        </div>
+      </div>
+      <span v-if="providerStatus" class="field-hint">{{ providerStatus }}</span>
+    </div>
+
     <!-- Field: API Endpoint -->
     <div class="field">
       <label class="field-label">
@@ -290,6 +349,10 @@ const props = defineProps({
   initial: { type: Object, default: null },
   /** Current theme: 'dark' | 'light' */
   theme: { type: String, default: 'dark' },
+  /** Saved models from SavedModelList — used to group providers & reuse their API Key. */
+  savedModels: { type: Array, default: () => [] },
+  /** Saved provider groups ({ endpoint, label, icon, keyCount }); falls back to savedModels. */
+  savedProviders: { type: Array, default: null },  theme: { type: String, default: 'dark' },
   /**
    * UI language: 'zh-CN' | 'en-US'.
    * Falls back to 'zh-CN' for unsupported values.
@@ -369,6 +432,90 @@ const fetchedModels = ref([]);
 const localizedProviders = computed(() =>
   PROVIDERS.map(p => ({ ...p, label: t(`provider.${p.id}`) }))
 );
+
+// ===== Saved provider reuse =====
+const providerOpen = ref(false);
+const providerInputRef = ref(null);
+const providerQuery = ref('');
+const providerStatus = ref('');
+const providerLoading = ref(false);
+let providerRequestId = 0;
+
+const savedProvidersNormalized = computed(() => {
+  if (Array.isArray(props.savedProviders)) return props.savedProviders;
+  const byEndpoint = new Map();
+  for (const m of props.savedModels || []) {
+    const endpoint = typeof m?.endpoint === 'string' ? m.endpoint.trim().replace(/\/+$/, '') : '';
+    if (!endpoint) continue;
+    const preset = localizedProviders.value.find(p => p.url === endpoint);
+    const entry = byEndpoint.get(endpoint) || {
+      endpoint,
+      label: preset?.label || endpoint,
+      icon: preset?.icon || '',
+      keyCount: 0,
+      models: [],
+    };
+    entry.keyCount += 1;
+    if (typeof m.modelName === 'string' && m.modelName) entry.models.push(m.modelName);
+    byEndpoint.set(endpoint, entry);
+  }
+  return Array.from(byEndpoint.values());
+});
+
+const filteredSavedProviders = computed(() => {
+  const q = providerQuery.value.trim().toLowerCase();
+  if (!q) return savedProvidersNormalized.value;
+  return savedProvidersNormalized.value.filter(p =>
+    p.label.toLowerCase().includes(q) || p.endpoint.toLowerCase().includes(q)
+  );
+});
+
+const selectedSavedProvider = computed(() =>
+  savedProvidersNormalized.value.find(p => p.endpoint === form.value.endpoint.trim().replace(/\/+$/, ''))
+);
+
+function toggleProviderDropdown() {
+  providerOpen.value = !providerOpen.value;
+  if (providerOpen.value) providerInputRef.value?.focus();
+}
+function onProviderBlur() {
+  setTimeout(() => { providerOpen.value = false; }, 150);
+}
+
+/** 选中已保存供应商：自动填接口地址 + 从后端取回明文 Key（并刷新模型列表） */
+async function selectSavedProvider(opt) {
+  if (!opt) return;
+  providerQuery.value = opt.label;
+  providerOpen.value = false;
+  providerStatus.value = '';
+  form.value.endpoint = opt.endpoint;
+  endpointQuery.value = opt.endpoint;
+  errors.value.endpoint = '';
+  fetchModelsForEndpoint(opt.endpoint);
+  const reqId = ++providerRequestId;
+  providerLoading.value = true;
+  try {
+    const res = await fetch(
+      `${props.apiBase}/provider-credential?endpoint=${encodeURIComponent(opt.endpoint)}`
+    );
+    if (!res.ok) {
+      providerStatus.value = t('savedProviderKeyFailed');
+      return;
+    }
+    const data = await res.json();
+    if (reqId !== providerRequestId) return;
+    if (data?.apiKey) {
+      form.value.apiKey = data.apiKey;
+      providerStatus.value = t('savedProviderFilled');
+    }
+    if (data?.accessKeyId) form.value.accessKeyId = data.accessKeyId;
+    if (data?.secretAccessKey) form.value.secretAccessKey = data.secretAccessKey;
+  } catch {
+    if (reqId === providerRequestId) providerStatus.value = t('savedProviderKeyFailed');
+  } finally {
+    if (reqId === providerRequestId) providerLoading.value = false;
+  }
+}
 
 const selectedProvider = computed(() => localizedProviders.value.find(p => p.url === form.value.endpoint));
 
@@ -505,6 +652,11 @@ watch(() => props.initial, (val) => {
   errors.value = { endpoint: '', modelName: '' };
   testResult.value = null;
   endpointQuery.value = '';
+  modelQuery.value = '';
+  providerQuery.value = '';
+  providerStatus.value = '';
+  providerRequestId += 1;
+  providerLoading.value = false;  endpointQuery.value = '';
   modelQuery.value = '';
   fetchedModels.value = [];
   // 作废仍在途的模型列表请求，避免旧目标的响应回填到当前表单
@@ -910,6 +1062,13 @@ watch(() => [form.value.endpoint, form.value.modelName, form.value.apiKey], () =
   margin: 0;
   font-size: 11.5px;
   line-height: 1.55;
+  color: var(--text-dim);
+}
+
+.field-hint {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
   color: var(--text-dim);
 }
 

@@ -1,5 +1,9 @@
 export default {
   // Field labels
+  savedProvider: '复用已添加供应商',
+  savedProviderPlaceholder: '选择之前添加过的供应商，自动填充接口地址与 Key',
+  savedProviderFilled: '已自动填充接口地址与 API Key',
+  savedProviderKeyFailed: '接口地址已填充，请手动输入 API Key',
   endpoint: '接口地址',
   endpointPlaceholder: '选择或输入接口地址',
   apiKey: 'API Key',

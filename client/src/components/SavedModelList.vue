@@ -338,6 +338,8 @@
                 :initial="editingInitial"
                 :theme="theme"
                 :locale="locale"
+                :saved-models="models"
+                :saved-providers="savedProviders"
                 @save="onFormSave"
                 @cancel="closeForm"
                 @test-success="emit('test-success', $event)"
@@ -356,7 +358,8 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import AddModelForm from './AddModelForm.vue';
 import SvgIcon from '../icons/SvgIcon.vue';
 import { useI18n, resolveLocale, SUPPORTED_LOCALES, DEFAULT_LOCALE } from '../i18n/useI18n.js';
-import { providerLogoCandidatesForEndpoint } from '../utils/providerLogo.js';
+import { providerLogoCandidatesForEndpoint, providerIconForEndpoint } from '../utils/providerLogo.js';
+import { PROVIDERS } from '../utils/providers.js';
 import { themeVarsFor } from '../utils/theme.js';
 
 const props = defineProps({
@@ -411,6 +414,25 @@ const modalRef = ref(null);
 const modalTitle = computed(() =>
   editingId.value === null ? t('saved.addTitle') : t('saved.editTitle')
 );
+
+/** 已保存过的供应商分组：按 endpoint 聚合，供添加模型时一键复用 Key 与接口地址 */
+const savedProviders = computed(() => {
+  const byEndpoint = new Map();
+  for (const m of models.value || []) {
+    const endpoint = typeof m?.endpoint === 'string' ? m.endpoint.trim().replace(/\/+$/, '') : '';
+    if (!endpoint) continue;
+    const preset = PROVIDERS.find(p => p.url === endpoint);
+    const entry = byEndpoint.get(endpoint) || {
+      endpoint,
+      label: preset ? t(`provider.${preset.id}`) : endpoint,
+      icon: preset?.icon || providerIconForEndpoint(endpoint) || '',
+      models: [],
+    };
+    if (typeof m.modelName === 'string' && m.modelName) entry.models.push(m.modelName);
+    byEndpoint.set(endpoint, entry);
+  }
+  return Array.from(byEndpoint.values());
+});
 
 const editingInitial = computed(() => {
   if (editingId.value === null || editingId.value === undefined) return null;
