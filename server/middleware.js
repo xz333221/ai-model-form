@@ -586,8 +586,9 @@ function publicModel(record) {
 // ============================================================
 
 async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
+  const startedAt = Date.now();
+  const withLatency = (result) => ({ ...result, latencyMs: Math.max(0, Date.now() - startedAt) });
   const ep = endpoint.replace(/\/$/, '');
-
   // OpenCode Go exposes three protocol families behind one base URL — pick the
   // path / auth / body that matches the selected model. Command Code does the
   // same with two families: claude-* on /messages, everything else on /chat/completions.
@@ -631,11 +632,11 @@ async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
     });
     clearTimeout(timer);
     if (fetchRes.ok)
-      return { ok: true, message: '连接成功', status: fetchRes.status };
+      return withLatency({ ok: true, message: '连接成功', status: fetchRes.status });
     if (fetchRes.status === 429) {
       const err = await readErrorBody(fetchRes);
       const detail = err?.message ? `：${err.message}` : '';
-      return { ok: false, message: `接口限流或额度不足 (429)${detail}` };
+      return withLatency({ ok: false, message: `接口限流或额度不足 (429)${detail}` });
     }
     // 400 有两种含义，必须看错误码区分：
     //   「探活参数被拒」(如 o 系/Gemini 嫌 max_tokens 太小) → 模型和 Key 都是好的，算成功
@@ -644,36 +645,36 @@ async function testModelConnection({ endpoint, modelName, apiKey, timeoutMs }) {
       const err = await readErrorBody(fetchRes);
       const blob = `${err?.code || ''} ${err?.message || ''}`;
       if (/unsupported[_\s-]?model|must be called via|is not supported on this endpoint/i.test(blob))
-        return { ok: false, message: `模型 "${modelName}" 在该接口不可用 (400)${err?.message ? '：' + err.message : ''}` };
+        return withLatency({ ok: false, message: `模型 "${modelName}" 在该接口不可用 (400)${err?.message ? '：' + err.message : ''}` });
       // 限流 / 配额类 400 不是"探活参数太小被拒"，不能算连接成功，
       // 否则套餐额度用尽时界面会显示绿色的"连接成功"。
       if (/rate.?limit|quota|throttl|too many|overload|busy|concurrenc/i.test(blob))
-        return { ok: false, message: `接口限流或额度不足 (400)${err?.message ? '：' + err.message : ''}` };
-      return { ok: true, message: '连接成功', status: 400 };
+        return withLatency({ ok: false, message: `接口限流或额度不足 (400)${err?.message ? '：' + err.message : ''}` });
+      return withLatency({ ok: true, message: '连接成功', status: 400 });
     }
     if (fetchRes.status === 401) {
       if (ARK_PLAN_URLS.has(ep))
-        return { ok: false, message: `API Key 无效或与套餐不匹配 (401)：${arkPlanLabel(ep)} 需要该套餐下发的 Key` };
-      return { ok: false, message: 'API Key 无效或未授权 (401)' };
+        return withLatency({ ok: false, message: `API Key 无效或与套餐不匹配 (401)：${arkPlanLabel(ep)} 需要该套餐下发的 Key` });
+      return withLatency({ ok: false, message: 'API Key 无效或未授权 (401)' });
     }
     if (fetchRes.status === 403) {
       const hint = (await readErrorBody(fetchRes))?.message || '';
       if (/doesn't include API access/i.test(hint))
-        return { ok: false, message: '当前套餐不含 API 访问权限：Command Code 的 Go 套餐需升级到 GOAT / Pro / Max / Provider 才能调用 API' };
-      return { ok: false, message: `无访问权限 (403)${hint ? '：' + hint : ''}` };
+        return withLatency({ ok: false, message: '当前套餐不含 API 访问权限：Command Code 的 Go 套餐需升级到 GOAT / Pro / Max / Provider 才能调用 API' });
+      return withLatency({ ok: false, message: `无访问权限 (403)${hint ? '：' + hint : ''}` });
     }
     if (fetchRes.status === 404) {
       if (ARK_PLAN_URLS.has(ep))
-        return { ok: false, message: arkPlanNotFoundMessage(ep, modelName, await readErrorBody(fetchRes)) };
-      return { ok: false, message: `模型 "${modelName}" 不存在 (404)` };
+        return withLatency({ ok: false, message: arkPlanNotFoundMessage(ep, modelName, await readErrorBody(fetchRes)) });
+      return withLatency({ ok: false, message: `模型 "${modelName}" 不存在 (404)` });
     }
     if (fetchRes.status === 410 && endpoint.includes('nvidia.com'))
-      return { ok: false, message: 'NVIDIA 账号缺少 Public API Endpoints 权限 (410)，请在 build.nvidia.com 申请开通后再试' };
-    return { ok: false, message: `服务器返回错误: ${fetchRes.status}` };
+      return withLatency({ ok: false, message: 'NVIDIA 账号缺少 Public API Endpoints 权限 (410)，请在 build.nvidia.com 申请开通后再试' });
+    return withLatency({ ok: false, message: `服务器返回错误: ${fetchRes.status}` });
   } catch (err) {
     if (err.name === 'AbortError')
-      return { ok: false, message: `连接超时 (>${timeoutMs / 1000}s)` };
-    return { ok: false, message: `连接失败: ${err.message}` };
+      return withLatency({ ok: false, message: `连接超时 (>${timeoutMs / 1000}s)` });
+    return withLatency({ ok: false, message: `连接失败: ${err.message}` });
   }
 }
 

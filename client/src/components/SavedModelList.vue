@@ -190,6 +190,7 @@
               />
               <span v-else class="status-dot"></span>
               {{ statusLabel(m.id) }}
+              <span v-if="statusLatency(m.id)" class="status-latency" :title="t('saved.latencyHint')">{{ statusLatency(m.id) }}</span>
             </span>
           </div>
 
@@ -468,6 +469,11 @@ function statusOf(id) {
 }
 function setStatus(id, status) {
   statusMap.value = { ...statusMap.value, [id]: status };
+}
+function statusLatency(id) {
+const ms = statusOf(id).latencyMs;
+if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
+return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 function statusLabel(id) {
   const state = statusOf(id).state;
@@ -748,14 +754,14 @@ async function testModel(id) {
     const res = await fetch(`${props.apiBase}/models/${id}/test`, { method: 'POST' });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
-      setStatus(id, { state: 'ok', message: data.message || t('okDefault') });
+      setStatus(id, { state: 'ok', message: data.message || t('okDefault'), latencyMs: data.latencyMs });
       settledStatus.value = { ...settledStatus.value, [id]: 'ok' };
       // 连通后再查余额/额度（不阻塞连通状态更新）
       fetchQuota(id);
       emit('test-success', { id, ...data });
     } else {
       const failMsg = data.message || '';
-      setStatus(id, { state: 'fail', message: failMsg || t('failDefault') });
+      setStatus(id, { state: 'fail', message: failMsg || t('failDefault'), latencyMs: data.latencyMs });
       settledStatus.value = { ...settledStatus.value, [id]: 'fail' };
       // 限流/额度不足导致连不上时仍尝试查额度，把剩余百分比展示出来
       if (/429|限流|额度/.test(failMsg)) fetchQuota(id, { silent: true });
@@ -1599,6 +1605,13 @@ defineExpose({ refresh, testAll });
   background: var(--primary-dim);
   color: var(--primary);
   white-space: nowrap;
+}
+
+.status-latency {
+  opacity: 0.8;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-left: 2px;
 }
 
 .status-pill {

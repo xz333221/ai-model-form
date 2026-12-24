@@ -74,6 +74,7 @@ export default {
     test: '测试连接',
     testing: '检测中',
     connected: '已连通',
+    latencyHint: '最近一次连通性检测的响应耗时',    connected: '已连通',
     failed: '未连通',
     untested: '未检测',
     groupAvailable: '可用模型',

@@ -74,6 +74,7 @@ export default {
     test: 'Test connection',
     testing: 'Testing',
     connected: 'Connected',
+    latencyHint: 'Response time of the last connectivity check',    connected: 'Connected',
     failed: 'Unreachable',
     untested: 'Not tested',
     groupAvailable: 'Available models',
