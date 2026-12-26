@@ -62,6 +62,7 @@ export default {
     setDefault: 'Set as default',
     edit: 'Edit',
     copy: 'Duplicate config',
+    usagePage: 'Open usage / billing page',
     copySuffix: 'copy',
     import: 'Import configs',
     export: 'Export configs',

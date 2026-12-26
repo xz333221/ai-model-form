@@ -62,6 +62,7 @@ export default {
     setDefault: '设为默认',
     edit: '编辑',
     copy: '复制配置',
+    usagePage: '打开用量 / 充值页面',
     copySuffix: '副本',
     import: '导入配置',
     export: '导出配置',

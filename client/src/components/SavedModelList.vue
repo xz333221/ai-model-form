@@ -275,6 +275,17 @@
               :class="{ spin: copyingId === m.id }"
             />
           </button>
+          <a
+            v-if="usageUrlFor(m)"
+            class="icon-btn"
+            :href="usageUrlFor(m)"
+            target="_blank"
+            rel="noopener noreferrer"
+            :title="t('saved.usagePage')"
+            :aria-label="t('saved.usagePage')"
+          >
+            <SvgIcon name="externalLink" :size="14" color="currentColor" />
+          </a>
           <button
             v-if="confirmId === m.id"
             type="button"
@@ -360,6 +371,7 @@ import AddModelForm from './AddModelForm.vue';
 import SvgIcon from '../icons/SvgIcon.vue';
 import { useI18n, resolveLocale, SUPPORTED_LOCALES, DEFAULT_LOCALE } from '../i18n/useI18n.js';
 import { providerLogoCandidatesForEndpoint, providerIconForEndpoint } from '../utils/providerLogo.js';
+import { providerUsageUrlForEndpoint } from '../utils/providerUsage.js';
 import { PROVIDERS } from '../utils/providers.js';
 import { themeVarsFor } from '../utils/theme.js';
 
@@ -451,6 +463,9 @@ const editingInitial = computed(() => {
 });
 
 // ===== Presentation helpers =====
+function usageUrlFor(m) {
+  return providerUsageUrlForEndpoint(m?.endpoint);
+}
 function logoFor(m) {
   const list = providerLogoCandidatesForEndpoint(m.endpoint, props.theme);
   return list[logoIdx.value[m.id] || 0] || '';
@@ -1301,6 +1316,10 @@ defineExpose({ refresh, testAll });
   cursor: pointer;
   flex-shrink: 0;
   transition: background var(--t), color var(--t), opacity var(--t);
+}
+
+a.icon-btn {
+  text-decoration: none;
 }
 
 .icon-btn:hover:not(:disabled) {
