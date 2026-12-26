@@ -16,6 +16,12 @@ export const PROVIDERS = [
   { id: 'moonshot',   url: 'https://api.moonshot.cn/v1',                                icon: 'kimi-color' },
   { id: 'zhipu',      url: 'https://open.bigmodel.cn/api/paas/v4',                      icon: 'zhipu-color' },
   { id: 'qwen',       url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',         icon: 'qwen-color' },
+  // 阿里云百炼 Token Plan（个人版）：订阅套餐专属数据面，Key 是 sk-sp- 开头，
+  // 与上面按量计费的 dashscope 通用地址不互通，混用会 401 / 额外扣费。
+  // 团队版把 host 里的 token-plan 换成自己的 WorkspaceId（{WorkspaceId}.cn-beijing.maas.aliyuncs.com），手填即可。
+  { id: 'aliyun-token-plan',  url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', icon: 'qwen-color' },
+  // 阿里云百炼 Coding Plan（旧版按次套餐）：同样是 sk-sp- 专属 Key + 专属地址。
+  { id: 'aliyun-coding-plan', url: 'https://coding.dashscope.aliyuncs.com/v1',                          icon: 'qwen-color' },
   // 百度千帆 Token Plan：专属数据面路径（OpenAI 兼容）。@lobehub 图标包有 baidu-color。
   { id: 'qianfan',    url: 'https://qianfan.baidubce.com/v2/tokenplan/personal',        icon: 'baidu-color' },
   { id: 'cohere',     url: 'https://api.cohere.com/v2',                                  icon: 'cohere-color' },

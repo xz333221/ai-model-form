@@ -113,6 +113,8 @@ export default {
     moonshot: 'Moonshot (Kimi)',
     zhipu: '智谱 (GLM)',
     qwen: '阿里 (Qwen)',
+    'aliyun-token-plan': '阿里云百炼 Token Plan',
+    'aliyun-coding-plan': '阿里云百炼 Coding Plan',
     qianfan: '百度千帆 (Baidu Qianfan)',
     cohere: 'Cohere',
     groq: 'Groq',
