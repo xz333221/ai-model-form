@@ -53,17 +53,27 @@ for (const p of PROVIDERS) {
   }
 }
 // alias hosts (same provider, alternate domain)
-HOST_TO_ICON['127.0.0.1'] = 'ollama';
 HOST_TO_ICON['api.minimax.chat'] = 'minimax-color';
 
-/** Resolve the icon name from an endpoint URL (host based). Returns '' when unknown. */
+// 本机端点按端口区分：39320 是 WorkBuddy 的本地桥（@lobehub 图标包里的 workbuddy-color），
+// 11434 是 Ollama。不能把 127.0.0.1 一律当成 Ollama，否则 WorkBuddy 会错显示成羊驼图标。
+const LOCAL_PORT_TO_ICON = {
+  '39320': 'workbuddy-color',
+  '11434': 'ollama',
+};
+
+/** Resolve the icon name from an endpoint URL (host + port aware). Returns '' when unknown. */
 export function providerIconForEndpoint(endpoint) {
   if (typeof endpoint !== 'string' || !endpoint.trim()) return '';
-  let host = '';
+  let url;
   try {
-    host = new URL(endpoint.trim()).hostname.toLowerCase();
+    url = new URL(endpoint.trim());
   } catch {
     return '';
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === '127.0.0.1' || host === 'localhost') {
+    return LOCAL_PORT_TO_ICON[url.port] || '';
   }
   return HOST_TO_ICON[host] || '';
 }

@@ -100,7 +100,7 @@ export default {
     loadFailedHint: 'Cannot reach the backend API. Make sure the ai-model-form server middleware is mounted.',
   },
 
-  // Providers — 25 built-in
+  // Providers — 28 built-in
   provider: {
     openai: 'OpenAI',
     anthropic: 'Anthropic (Claude)',
@@ -129,5 +129,6 @@ export default {
     agnes: 'Agnes AI',
     'agnes-cn': 'Agnes AI (China)',
     opendesign: 'OpenDesign (AMR)',
+    workbuddy: 'WorkBuddy (local)',
   },
 };

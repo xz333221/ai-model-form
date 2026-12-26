@@ -339,7 +339,7 @@ import { ref, computed, watch } from 'vue';
 import SvgIcon from '../icons/SvgIcon.vue';
 import { useI18n, resolveLocale, SUPPORTED_LOCALES, DEFAULT_LOCALE } from '../i18n/useI18n.js';
 import { PROVIDERS } from '../utils/providers.js';
-import { logoCandidatesForIcon } from '../utils/providerLogo.js';
+import { logoCandidatesForIcon, providerIconForEndpoint } from '../utils/providerLogo.js';
 import { themeVarsFor } from '../utils/theme.js';
 
 const props = defineProps({
@@ -451,7 +451,7 @@ const savedProvidersNormalized = computed(() => {
     const entry = byEndpoint.get(endpoint) || {
       endpoint,
       label: preset?.label || endpoint,
-      icon: preset?.icon || '',
+      icon: preset?.icon || providerIconForEndpoint(endpoint) || '',
       keyCount: 0,
       models: [],
     };

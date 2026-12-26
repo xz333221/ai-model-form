@@ -100,7 +100,7 @@ export default {
     loadFailedHint: '无法连接到后端接口，请确认已挂载 ai-model-form 服务端中间件',
   },
 
-  // Providers — 25 built-in
+  // Providers — 28 built-in
   provider: {
     openai: 'OpenAI',
     anthropic: 'Anthropic (Claude)',
@@ -129,5 +129,6 @@ export default {
     agnes: 'Agnes AI',
     'agnes-cn': 'Agnes AI（国内版）',
     opendesign: 'OpenDesign (AMR)',
+    workbuddy: 'WorkBuddy (本地)',
   },
 };

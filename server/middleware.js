@@ -49,6 +49,8 @@ const PROVIDERS = [
   { id: 'ark-agent-plan',  label: '火山方舟 Agent Plan',  url: 'https://ark.cn-beijing.volces.com/api/plan/v3' },
   { id: 'ark-coding-plan', label: '火山方舟 Coding Plan', url: 'https://ark.cn-beijing.volces.com/api/coding/v3' },
   { id: 'ollama',     label: 'Ollama (本地)',          url: 'http://localhost:11434/v1' },
+  // WorkBuddy 本地桥：本机回环 39320 端口的 OpenAI 兼容接口
+  { id: 'workbuddy',  label: 'WorkBuddy (本地)',       url: 'http://127.0.0.1:39320/v1' },
 ];
 
 // ============================================================

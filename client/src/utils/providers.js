@@ -40,4 +40,6 @@ export const PROVIDERS = [
   { id: 'ark-agent-plan',  url: 'https://ark.cn-beijing.volces.com/api/plan/v3',        icon: 'volcengine-color' },
   { id: 'ark-coding-plan', url: 'https://ark.cn-beijing.volces.com/api/coding/v3',      icon: 'volcengine-color' },
   { id: 'ollama',     url: 'http://localhost:11434/v1',                                  icon: 'ollama' },
+  // WorkBuddy 本地桥：只监听本机回环，默认端口 39320，OpenAI 兼容接口，Key 用桥自己的本地 Key。
+  { id: 'workbuddy',  url: 'http://127.0.0.1:39320/v1',                                  icon: 'workbuddy-color' },
 ];
