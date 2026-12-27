@@ -75,12 +75,66 @@ export function providerIconForEndpoint(endpoint) {
   if (host === '127.0.0.1' || host === 'localhost') {
     return LOCAL_PORT_TO_ICON[url.port] || '';
   }
-  return HOST_TO_ICON[host] || '';
+  if (HOST_TO_ICON[host]) return HOST_TO_ICON[host];
+  // 百炼 Token Plan 团队版把 host 换成 {WorkspaceId}.cn-beijing.maas.aliyuncs.com
+  if (host.endsWith('.maas.aliyuncs.com')) return 'bailian-color';
+  return '';
 }
 
 /** All logo URLs for an endpoint, in fallback order (empty when unknown). */
 export function providerLogoCandidatesForEndpoint(endpoint, theme = 'dark') {
   return logoCandidatesForIcon(providerIconForEndpoint(endpoint), theme);
+}
+
+// ===== Model family logos =====
+// Model name prefix -> @lobehub/icons-static-png icon name (or inline agnes).
+// Matched case-insensitively at a word boundary so names may carry vendor prefixes /
+// suffixes ("Pro/deepseek-v3", "deepseek-v4.1-flash-1214(百炼 Token Plan)").
+// Order matters: longer/more specific prefixes come before shorter ones (hy before ...).
+const TOKEN_START = '(?:^|[^a-z0-9])';
+const MODEL_ICON_RULES = [
+  [new RegExp(`${TOKEN_START}deepseek`, 'i'), 'deepseek-color'],
+  [new RegExp(`${TOKEN_START}(?:qwen|qwq)`, 'i'), 'qwen-color'],
+  [new RegExp(`${TOKEN_START}(?:tencent-hy|hunyuan|hy)`, 'i'), 'hunyuan-color'],
+  [new RegExp(`${TOKEN_START}(?:minimax|abab)`, 'i'), 'minimax-color'],
+  [new RegExp(`${TOKEN_START}(?:chatglm|glm)`, 'i'), 'chatglm-color'],
+  [new RegExp(`${TOKEN_START}(?:moonshot|kimi)`, 'i'), 'kimi-color'],
+  [new RegExp(`${TOKEN_START}(?:seedream|seedance|doubao|seed)`, 'i'), 'doubao-color'],
+  [new RegExp(`${TOKEN_START}(?:ernie|wenxin)`, 'i'), 'wenxin-color'],
+  [new RegExp(`${TOKEN_START}yi(?=$|[^a-z0-9])`, 'i'), 'yi-color'],
+  [new RegExp(`${TOKEN_START}mimo`, 'i'), 'xiaomimimo'],
+  [new RegExp(`${TOKEN_START}(?:llama|meta-)`, 'i'), 'meta-color'],
+  [new RegExp(`${TOKEN_START}mistral`, 'i'), 'mistral-color'],
+  [new RegExp(`${TOKEN_START}gemini`, 'i'), 'gemini-color'],
+  [new RegExp(`${TOKEN_START}claude`, 'i'), 'claude-color'],
+  [new RegExp(`${TOKEN_START}(?:gpt|chatgpt|codex)`, 'i'), 'openai'],
+  [new RegExp(`${TOKEN_START}o[134](?=$|[^a-z0-9])`, 'i'), 'openai'],
+  [new RegExp(`${TOKEN_START}grok`, 'i'), 'grok'],
+  [new RegExp(`${TOKEN_START}(?:stepfun|step(?=$|[^a-z0-9]))`, 'i'), 'stepfun-color'],
+  [new RegExp(`${TOKEN_START}spark`, 'i'), 'spark-color'],
+  [new RegExp(`${TOKEN_START}internlm`, 'i'), 'internlm-color'],
+  [new RegExp(`${TOKEN_START}baichuan`, 'i'), 'baichuan-color'],
+];
+
+/** Resolve the model-family icon name from a model name (and endpoint for agnes). */
+export function modelIconFor(modelName, endpoint = '') {
+  if (typeof modelName !== 'string' || !modelName.trim()) return '';
+  const name = modelName.trim().toLowerCase();
+  if (/agnes/.test(name)) {
+    // Agnes 国际版 / 国内版共用同一模型名，靠 endpoint 区分
+    const icon = providerIconForEndpoint(endpoint);
+    if (icon === 'agnes-cn' || icon === 'agnes') return icon;
+    return /agnes-ai\.cn/i.test(String(endpoint || '')) ? 'agnes-cn' : 'agnes';
+  }
+  for (const [re, icon] of MODEL_ICON_RULES) {
+    if (re.test(name)) return icon;
+  }
+  return '';
+}
+
+/** All logo URLs for a model family, in fallback order (empty when unknown). */
+export function modelLogoCandidates(modelName, theme = 'dark', endpoint = '') {
+  return logoCandidatesForIcon(modelIconFor(modelName, endpoint), theme);
 }
 
 /** Resolve a logo URL from an endpoint URL (host based). Returns '' when unknown. */

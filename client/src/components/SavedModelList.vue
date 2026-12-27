@@ -158,19 +158,29 @@
             >
               <SvgIcon name="grip" :size="14" color="currentColor" />
             </span>
-            <!-- Provider logo -->
+            <!-- Provider logo + model-family corner badge -->
             <div class="model-logo-box">
               <img
                 v-if="logoFor(m)"
                 class="model-logo"
                 :src="logoFor(m)"
                 alt=""
-                width="22"
-                height="22"
+                width="26"
+                height="26"
                 @error="onLogoError(m)"
               />
               <!-- Unknown provider: fall back to an initial tile -->
               <span v-else class="model-logo-fallback" aria-hidden="true">{{ initialOf(m) }}</span>
+              <span v-if="familyLogoFor(m)" class="model-family-badge" aria-hidden="true">
+                <img
+                  class="model-family-logo"
+                  :src="familyLogoFor(m)"
+                  alt=""
+                  width="16"
+                  height="16"
+                  @error="onFamilyLogoError(m)"
+                />
+              </span>
             </div>
 
         <div class="model-info">
@@ -370,7 +380,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import AddModelForm from './AddModelForm.vue';
 import SvgIcon from '../icons/SvgIcon.vue';
 import { useI18n, resolveLocale, SUPPORTED_LOCALES, DEFAULT_LOCALE } from '../i18n/useI18n.js';
-import { providerLogoCandidatesForEndpoint, providerIconForEndpoint } from '../utils/providerLogo.js';
+import { providerLogoCandidatesForEndpoint, providerIconForEndpoint, modelLogoCandidates } from '../utils/providerLogo.js';
 import { providerUsageUrlForEndpoint } from '../utils/providerUsage.js';
 import { PROVIDERS } from '../utils/providers.js';
 import { themeVarsFor } from '../utils/theme.js';
@@ -410,6 +420,7 @@ const statusMap = ref({}); // id -> { state: 'untested' | 'testing' | 'ok' | 'fa
 const settledStatus = ref({});
 const quotaMap = ref({}); // id -> { state: 'loading' | 'ok' | 'missing' | 'error', data?, message? }
 const logoIdx = ref({}); // id -> index into the CDN mirror list
+const familyLogoIdx = ref({}); // id -> index into the model-family CDN mirror list
 const busyId = ref(null);
 const copyingId = ref(null);
 const exporting = ref(false);
@@ -473,6 +484,16 @@ function logoFor(m) {
 function onLogoError(m) {
   // Try the next CDN mirror; once exhausted logoFor() returns '' and the initial tile shows
   logoIdx.value = { ...logoIdx.value, [m.id]: (logoIdx.value[m.id] || 0) + 1 };
+}
+function familyLogoFor(m) {
+  const name = m.displayName || m.modelName;
+  const byName = modelLogoCandidates(name, props.theme, m.endpoint);
+  const list = byName.length ? byName : modelLogoCandidates(m.modelName, props.theme, m.endpoint);
+  return list[familyLogoIdx.value[m.id] || 0] || '';
+}
+function onFamilyLogoError(m) {
+  // Try the next CDN mirror; once exhausted the corner badge hides (no letter fallback)
+  familyLogoIdx.value = { ...familyLogoIdx.value, [m.id]: (familyLogoIdx.value[m.id] || 0) + 1 };
 }
 function initialOf(m) {
   const name = (m.displayName || m.modelName || '').trim();
@@ -724,6 +745,12 @@ async function refresh({ autoTest = true } = {}) {
       if (ids.has(Number(k))) nextLogoIdx[k] = logoIdx.value[k];
     }
     logoIdx.value = nextLogoIdx;
+
+    const nextFamilyIdx = {};
+    for (const k of Object.keys(familyLogoIdx.value)) {
+      if (ids.has(Number(k))) nextFamilyIdx[k] = familyLogoIdx.value[k];
+    }
+    familyLogoIdx.value = nextFamilyIdx;
 
     const nextQuota = {};
     for (const [k, v] of Object.entries(quotaMap.value)) {
@@ -1110,6 +1137,7 @@ watch(() => props.apiBase, () => {
   statusMap.value = {};
   quotaMap.value = {};
   logoIdx.value = {};
+  familyLogoIdx.value = {};
   editingId.value = undefined;
   loadAutoSelect();
   startAutoPolling();
@@ -1119,6 +1147,7 @@ watch(() => props.apiBase, () => {
 watch(() => props.theme, () => {
   // 单色 logo 按主题切换 dark/light 目录，从头重新尝试镜像链
   logoIdx.value = {};
+  familyLogoIdx.value = {};
 });
 
 watch(() => props.checkInterval, () => {
@@ -1565,10 +1594,11 @@ a.icon-btn {
 }
 
 .model-logo-box {
-  width: 38px;
-  height: 38px;
+  position: relative;
+  width: 42px;
+  height: 42px;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   display: flex;
@@ -1577,9 +1607,31 @@ a.icon-btn {
 }
 
 .model-logo {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   object-fit: contain;
+}
+
+/* 模型家族角标：右下角，2px 主题背景色描边与主图标分隔 */
+.model-family-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 2px var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.model-family-logo {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 50%;
 }
 
 .model-logo-fallback {
